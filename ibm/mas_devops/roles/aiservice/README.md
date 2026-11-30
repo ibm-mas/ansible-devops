@@ -66,6 +66,8 @@ The data must already be in ODF. Run the `minio` role (`MINIO_ACTION=backup`) an
 
 **Related variables**: `MINIO_NAMESPACE` (default `minio`), `ODF_BUCKET_NAMESPACE` (default `openshift-storage`), `AISERVICE_UPDATE_S3_SETTLE_SECONDS` (default `60`).
 
+**NooBaa pv-pool agent sizing (`install` and `update`)**: on external-mode ODF (e.g. TechZone) the NooBaa agent pod is limited to 400Mi and is OOMKilled when a ~1 GB model is uploaded (`InvalidBucketState`). The role raises `spec.pvPool.resources` on `noobaa-default-backing-store` and waits for it to be `Ready`; internal ODF is left unchanged. Variables: `AISERVICE_ODF_PVPOOL_CPU` (default `500m`) and `AISERVICE_ODF_PVPOOL_MEMORY` (default `2Gi`).
+
 #### tenant_action
 
 Action to perform on the AI Service tenant — `install` or `remove`.

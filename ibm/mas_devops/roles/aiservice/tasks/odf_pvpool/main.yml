@@ -1,0 +1,69 @@
+---
+# Raise the NooBaa pv-pool agent limits on external-mode ODF (used by install and update).
+#
+# External ODF (e.g. TechZone clusters) has no Ceph RGW, so NooBaa's default BackingStore is a
+# pv-pool served by one agent pod that the operator limits to 400Mi. Uploading a ~1 GB model
+# OOMKills it (BackingStore goes ALL_NODES_OFFLINE) and the pipeline fails with InvalidBucketState.
+# Internal ODF (s3-compatible BackingStore, no agent pod) is left unchanged.
+- name: "Get ODF StorageCluster"
+  kubernetes.core.k8s_info:
+    api_version: ocs.openshift.io/v1
+    kind: StorageCluster
+    namespace: "{{ aiservice_odf_namespace }}"
+  register: aiservice_odf_storage_cluster
+  failed_when: false
+
+- name: "Get NooBaa default BackingStore"
+  kubernetes.core.k8s_info:
+    api_version: noobaa.io/v1alpha1
+    kind: BackingStore
+    name: noobaa-default-backing-store
+    namespace: "{{ aiservice_odf_namespace }}"
+  register: aiservice_odf_backing_store
+  failed_when: false
+
+- name: "Set ODF pv-pool resize flag"
+  vars:
+    _sc: "{{ aiservice_odf_storage_cluster.resources | default([]) }}"
+    _bs: "{{ aiservice_odf_backing_store.resources | default([]) }}"
+  set_fact:
+    aiservice_odf_resize_pvpool: >-
+      {{ (_sc | length > 0)
+         and ((_sc[0].spec.externalStorage | default({})).enable | default(false))
+         and (_bs | length > 0)
+         and (_bs[0].spec.type | default('')) == 'pv-pool'
+         and ((((_bs[0].spec.pvPool | default({})).resources | default({})).limits | default({})).memory | default('')) != aiservice_odf_pvpool_memory }}
+
+- name: "Set memory and CPU on the NooBaa pv-pool agent"
+  when: aiservice_odf_resize_pvpool | default(false) | bool
+  kubernetes.core.k8s:
+    state: patched
+    api_version: noobaa.io/v1alpha1
+    kind: BackingStore
+    name: noobaa-default-backing-store
+    namespace: "{{ aiservice_odf_namespace }}"
+    definition:
+      spec:
+        pvPool:
+          resources:
+            limits:
+              cpu: "{{ aiservice_odf_pvpool_cpu }}"
+              memory: "{{ aiservice_odf_pvpool_memory }}"
+            requests:
+              cpu: "{{ aiservice_odf_pvpool_cpu }}"
+              memory: "{{ aiservice_odf_pvpool_memory }}"
+
+# The agent pod is recreated, so the BackingStore is Rejected for about a minute
+- name: "Wait for the NooBaa BackingStore to be Ready"
+  when: aiservice_odf_resize_pvpool | default(false) | bool
+  kubernetes.core.k8s_info:
+    api_version: noobaa.io/v1alpha1
+    kind: BackingStore
+    name: noobaa-default-backing-store
+    namespace: "{{ aiservice_odf_namespace }}"
+  register: aiservice_odf_backing_store_wait
+  until:
+    - aiservice_odf_backing_store_wait.resources | length > 0
+    - (aiservice_odf_backing_store_wait.resources[0].status.phase | default('')) == 'Ready'
+  retries: 30
+  delay: 10
