@@ -271,13 +271,28 @@ class TestWaitForSubscriptionApproval:
     def test_timeout_error_repeats_approve_commands(self):
         display = Mock()
         blocking = makeStatus(pendingApprovals=[APPROVAL])
+        # The fresh snapshot taken at the deadline: the install plan is still
+        # pending and the Subscription has not reached its channel head
+        atDeadline = makeStatus(
+            pendingApprovals=[APPROVAL],
+            subscriptions=[makeSubscriptionEntry(converged=False, installedCSV=None, targetCSV="test-operator.v2.0.0")],
+            converged=False,
+        )
         with patch.object(olm_approvals, "getNamespaceApprovalStatus", return_value=blocking):
-            with patch.object(olm_approvals, "waitForSubscriptionConvergence", side_effect=OLMTimeoutError("timed out")):
-                with pytest.raises(OLMTimeoutError) as excinfo:
-                    olm_approvals.waitForSubscriptionApproval(Mock(), display, "test-namespace", timeout=300, approvalMode="Manual")
+            with patch.object(olm_approvals, "getNamespaceConvergenceStatus", return_value=atDeadline):
+                with patch.object(olm_approvals, "waitForSubscriptionConvergence", side_effect=OLMTimeoutError("timed out")):
+                    with pytest.raises(OLMTimeoutError) as excinfo:
+                        olm_approvals.waitForSubscriptionApproval(Mock(), display, "test-namespace", timeout=300, approvalMode="Manual")
 
-        assert "Timed out after 300s" in str(excinfo.value)
-        assert "oc patch installplan/install-plan-1" in str(excinfo.value)
+        message = str(excinfo.value)
+        assert "Timed out after 300s" in message
+        assert "test-operator: (not installed) -> test-operator.v2.0.0" in message
+        assert "oc patch installplan/install-plan-1" in message
+
+        # The re-raise is self-contained: the underlying timeout is not kept
+        # in the __cause__ chain (Ansible concatenates the whole chain into
+        # the task failure message, which would duplicate the content)
+        assert excinfo.value.__cause__ is None
 
     def test_timeout_in_automatic_context_reraises_subscription_list(self):
         display = Mock()

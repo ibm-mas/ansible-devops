@@ -37,8 +37,10 @@ from mas.devops.olm import (
     OLMTimeoutError,
     formatApproveCommands,
     formatInstallPlanApprovalNotice,
+    formatUnconvergedSubscriptions,
     formatUtcTimestamp,
     getNamespaceApprovalStatus,
+    getNamespaceConvergenceStatus,
     raiseIfApprovalModeMismatch,
     resolveApprovalMode,
     resolveApprovalTimeout,
@@ -102,8 +104,13 @@ def waitForSubscriptionApproval(dynClient, display, namespace, packageName=None,
        the wait has not died. Under Automatic approval an equivalent status
        line reports how many subscriptions are still rolling to their
        channel head.
-    3. The Manual-context timeout re-raise: on expiry the approve commands
-       are repeated in the error so the failure is actionable on its own.
+    3. The Manual-context timeout re-raise: on expiry a single self-contained
+       error is raised -- the timeout, the unconverged Subscriptions and the
+       approve commands -- so the failure is actionable on its own (the
+       notices have likely scrolled away by now). The underlying timeout is
+       deliberately not kept in the __cause__ chain: Ansible concatenates the
+       whole chain into the task failure message, which would duplicate the
+       content; the replacement message carries every detail of it.
 
     Mixed-mode namespaces (OLM auto-creates dependency subscriptions with
     default Automatic approval inside Manual namespaces) behave the same as
@@ -121,10 +128,10 @@ def waitForSubscriptionApproval(dynClient, display, namespace, packageName=None,
     and packageStatus (the per-Subscription status entry matching
     packageName, or None).
 
-    Raises OLMTimeoutError when the timeout expires (with the approve
-    commands repeated in the message under Manual) and OLMException on the
-    approval mode mismatch and on Failed install plans. Both are translated
-    by the action plugins.
+    Raises OLMTimeoutError when the timeout expires (under Manual the message
+    is self-contained: the unconverged Subscriptions and the approve commands)
+    and OLMException on the approval mode mismatch and on Failed install plans.
+    Both are translated by the action plugins.
     """
     status = getNamespaceApprovalStatus(dynClient, namespace)
 
@@ -200,15 +207,26 @@ def waitForSubscriptionApproval(dynClient, display, namespace, packageName=None,
 
     try:
         finalStatus = waitForSubscriptionConvergence(dynClient, namespace, timeout=timeout, pollInterval=pollInterval, onPending=onPending)
-    except OLMTimeoutError as e:
+    except OLMTimeoutError:
         if manualContext:
-            # Re-raise with the approve commands so the failure is actionable
-            # on its own: the notices have likely scrolled away by now
-            current = getNamespaceApprovalStatus(dynClient, namespace)
-            raise OLMTimeoutError(
-                f"Timed out after {timeout}s waiting for manual install plan approval in namespace {namespace}. "
-                f"To grant approval run:\n{formatApproveCommands(current['pendingApprovals'])}"
-            ) from e
+            # Re-raise as one self-contained message -- the timeout, the
+            # unconverged Subscriptions and the approve commands -- because
+            # Ansible builds a task failure message by concatenating the
+            # messages of the whole __cause__ chain (": "-joined): keeping the
+            # underlying timeout chained would print the remedy twice and
+            # splice ": Timed out..." onto the end of the oc command line.
+            # from None suppresses the chain; every detail of the underlying
+            # message is carried in the replacement.
+            current = getNamespaceConvergenceStatus(dynClient, namespace)
+            lines = [f"Timed out after {timeout}s waiting for manual install plan approval in namespace {namespace}."]
+            subscriptionLines = formatUnconvergedSubscriptions(current)
+            if subscriptionLines:
+                lines.append("Subscriptions still awaiting their channel head:")
+                lines.append(subscriptionLines)
+            commands = formatApproveCommands(current["pendingApprovals"])
+            if commands:
+                lines.append(f"To grant approval run:\n{commands}")
+            raise OLMTimeoutError("\n".join(lines)) from None
         # Automatic: the underlying message already lists each Subscription
         # as installedCSV -> targetCSV
         raise

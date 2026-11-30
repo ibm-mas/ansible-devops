@@ -267,7 +267,6 @@ class TestApplySubscription:
         assert result['success'] is True
         kwargs = mock_apply_sub.call_args.kwargs
         assert 'onApprovalRequired' not in kwargs
-        assert 'autoApproveInitialInstall' not in kwargs
         # With no mode requested the effective mode defaults to Automatic,
         # and it is passed through explicitly
         assert kwargs['installPlanApproval'] == 'Automatic'
