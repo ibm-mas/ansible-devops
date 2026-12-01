@@ -56,11 +56,16 @@
 
     - name: "Set Atlas API keys"
       set_fact:
-        atlas_public_key: "{{ atlas_credentials.public_api_key }}"
-        atlas_private_key: "{{ atlas_credentials.private_api_key }}"
+        atlas_public_key: "{{ atlas_credentials.mongodb_atlas_api_pub_key }}"
+        atlas_private_key: "{{ atlas_credentials.mongodb_atlas_api_pri_key }}"
       no_log: true
 
   rescue:
+    - name: "Debug available secret keys (names only, no values)"
+      debug:
+        msg:
+          - "Keys found in secret: {{ atlas_credentials.keys() | list if (atlas_credentials is defined and atlas_credentials is mapping) else 'Not a dict or undefined' }}"
+
     - name: "Failed to retrieve Atlas credentials"
       fail:
         msg: "Failed to retrieve Atlas API credentials from AWS Secrets Manager."
@@ -76,10 +81,10 @@
 # -----------------------------------------------------------------------------
 - name: "Read backup info from S3"
   amazon.aws.s3_object:
-    bucket: "mref-backflow-test-bucket"
+    bucket: "{{ atlas_backup_s3_bucket | default('mref-backflow-test-bucket', true) }}"
     object: "releases/{{ catalog_build_id }}/mongo/mongo-backup.txt"
     mode: getstr
-    region: "us-east-1"
+    region: "{{ atlas_backup_s3_region | default('us-east-1', true) }}"
   register: atlas_s3_backup_info
 
 - name: "Parse snapshot ID from backup info"

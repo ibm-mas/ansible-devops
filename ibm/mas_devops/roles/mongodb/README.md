@@ -3136,7 +3136,27 @@ Name of the AWS Secrets Manager secret containing Atlas API credentials.
 
 **Valid values**: Secret name string (e.g., `atlas-api-key`, `dev/atlas/credentials`). Must not start with `/`.
 
-**Impact**: The role looks up the secret using the `amazon.aws.aws_secret` plugin to extract `public_api_key` and `private_api_key`.
+**Impact**: The role looks up the secret using the `amazon.aws.aws_secret` plugin to extract `mongodb_atlas_api_pub_key` and `mongodb_atlas_api_pri_key`.
+
+#### atlas_backup_s3_bucket
+AWS S3 bucket name used to store and retrieve MongoDB Atlas backup metadata.
+
+- Optional
+- Environment Variable: `ATLAS_BACKUP_S3_BUCKET`
+- Default Value: `mref-backflow-test-bucket`
+
+**Purpose**: Specifies the target S3 bucket for uploading (backup) and downloading (restore) the `mongo-backup.txt` metadata file.
+
+**When to use**: Configurable for target staging or production backup buckets (e.g. `massaas-cos-saas-stable-as-s-dev-fra-backup`).
+
+#### atlas_backup_s3_region
+AWS region where the backup S3 bucket is hosted.
+
+- Optional
+- Environment Variable: `ATLAS_BACKUP_S3_REGION`
+- Default Value: `us-east-1`
+
+**Purpose**: Specifies the AWS region of the backup S3 bucket (e.g. `us-east-1`, `eu-central-1`).
 
 #### atlas_aws_region
 AWS region where the AWS Secrets Manager secret is located.
@@ -3173,11 +3193,11 @@ Timeout in seconds for Atlas API HTTP requests.
 
 **Valid values**: Integer seconds (e.g., `120`, `300`)
 
-### Important Note: Atlas Mongodump Restore Functionality (Data Migration)
+### [Deprecated] Legacy Mongodump Restore Functionality (Not in Active Use)
 
-**Why Manual Restore Options Are Provided:**
-
-This role also includes a legacy manual mongodump/mongorestore option (`mongodump_restore-database.yml`) for **data migration from AWS DocumentDB scenarios**.
+> **Important**: This manual `mongodump` / `mongorestore` approach (`mongodump_restore-database.yml`) is **deprecated and no longer in active use** for MAS backup and restore workflows. The code remains in the repository for historical data migration purposes only.
+>
+> For all standard MAS operations, use the **Atlas On-Demand Backup and Collection-Level Restore** documented above.
 
 #### atlas_mongodb_host
 MongoDB Atlas cluster hostname for restore connection.
@@ -3469,7 +3489,10 @@ Local path to the MongoDB index backup JSON file.
     - ibm.mas_devops.mongodb
 ```
 
-### Mongodump Restore for Data Migration (MongoDB Atlas)
+### [Legacy / Deprecated] Mongodump Restore for Data Migration (MongoDB Atlas)
+
+> **Note**: This playbook is for legacy data migration scenarios only and is not used for standard MAS backup/restore.
+
 ```yaml
 - hosts: localhost
   any_errors_fatal: true
