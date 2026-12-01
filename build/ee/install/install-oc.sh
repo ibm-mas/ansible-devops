@@ -10,7 +10,7 @@ mv kubectl /usr/local/bin/
 rm -f openshift-client-linux.tar.gz
 
 # Install oc mirror plugin (latest stable version)
-wget -q https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/stable/oc-mirror.tar.gz
+wget -q https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/stable-4.22/oc-mirror.tar.gz
 tar --no-same-owner -zxf oc-mirror.tar.gz
 mv oc-mirror /usr/local/bin/
 chmod +x /usr/local/bin/oc-mirror
