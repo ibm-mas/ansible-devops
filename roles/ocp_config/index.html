@@ -785,11 +785,10 @@
           <div class="rst-content">
             
             <h1 id="ocp_config">ocp_config<a class="headerlink" href="#ocp_config" title="Permanent link">¤</a></h1>
-<p>Configure OpenShift Container Platform cluster-level settings for optimal MAS deployment. This role provides essential tuning for ingress timeouts, TLS cipher compatibility with IBM Java Semeru FIPS mode, and OperatorHub catalog source management.</p>
+<p>Configure OpenShift Container Platform cluster-level settings for optimal MAS deployment. This role provides essential tuning for ingress timeouts and OperatorHub catalog source management.</p>
 <p>Key capabilities:</p>
 <ul>
 <li><strong>Ingress timeout tuning</strong>: Prevent request failures for long-running operations</li>
-<li><strong>FIPS-compatible TLS ciphers</strong>: Enable IBM Java Semeru runtime in FIPS mode</li>
 <li><strong>Catalog source management</strong>: Disable default Red Hat catalogs for air-gapped environments</li>
 <li><strong>Path-based routing</strong>: Configure namespace ownership for multi-namespace route support</li>
 </ul>
@@ -797,21 +796,6 @@
 <ul>
 <li>Tune the <code>IngressController</code> to avoid request failures due to timeout for long running requests</li>
 <li>Configure the <code>IngressController</code> namespace ownership for path-based routing support</li>
-<li>Update <code>APIServer</code> and <code>IngressController</code> to set a custom <code>tlsSecurityProfile</code> to accommodate ciphers supported by IBM Java Semeru runtime. This is required for allowing the Java applications using Semeru runtime to run in FIPS mode. The following ciphers will be enabled:</li>
-<li><code>TLS_AES_128_GCM_SHA256</code></li>
-<li><code>TLS_AES_256_GCM_SHA384</code></li>
-<li><code>TLS_CHACHA20_POLY1305_SHA256</code></li>
-<li><code>ECDHE-ECDSA-AES128-GCM-SHA256</code></li>
-<li><code>ECDHE-RSA-AES128-GCM-SHA256</code></li>
-<li><code>ECDHE-ECDSA-AES256-GCM-SHA384</code></li>
-<li><code>ECDHE-RSA-AES256-GCM-SHA384</code></li>
-<li><code>ECDHE-ECDSA-CHACHA20-POLY1305</code></li>
-<li><code>ECDHE-RSA-CHACHA20-POLY1305</code></li>
-<li><code>DHE-RSA-AES128-GCM-SHA256</code></li>
-<li><code>DHE-RSA-AES256-GCM-SHA384</code></li>
-<li><code>ECDHE-RSA-AES128-SHA256</code></li>
-<li><code>ECDHE-RSA-AES128-SHA</code></li>
-<li><code>ECDHE-RSA-AES256-SHA</code></li>
 <li>Disable the default Red Hat <code>CatalogSources</code>:</li>
 <li><code>certified-operators</code></li>
 <li><code>community-operators</code></li>
@@ -827,11 +811,6 @@
 </tr>
 </thead>
 <tbody>
-<tr>
-<td><a href="#ocp_update_ciphers_for_semeru"><code>ocp_update_ciphers_for_semeru</code></a></td>
-<td>No</td>
-<td><code>false</code></td>
-</tr>
 <tr>
 <td><a href="#ocp_ingress_controller_name"><code>ocp_ingress_controller_name</code></a></td>
 <td>No</td>
@@ -915,19 +894,6 @@
 </tbody>
 </table>
 <p><code>rosa_token</code> is only required when <code>cluster_type=rosa-hcp</code>; the allowed registries and additional trusted CA settings currently work with ROSA HCP clusters only.</p>
-<h3 id="api-server">API Server<a class="headerlink" href="#api-server" title="Permanent link">¤</a></h3>
-<h4 id="ocp_update_ciphers_for_semeru">ocp_update_ciphers_for_semeru<a class="headerlink" href="#ocp_update_ciphers_for_semeru" title="Permanent link">¤</a></h4>
-<p>Apply a custom TLS security profile — including ciphers compatible with the IBM Java Semeru runtime — to both the <code>APIServer</code> and <code>IngressController</code> resources. Required when running MAS applications (particularly Manage) in FIPS mode with IBM Java Semeru runtime.</p>
-<ul>
-<li><strong>Optional</strong></li>
-<li>Environment Variable: <code>OCP_UPDATE_CIPHERS_FOR_SEMERU</code></li>
-<li>Default: <code>false</code></li>
-</ul>
-<p>When enabled, the <code>tlsSecurityProfile</code> on both resources is updated to enable TLS 1.3 ciphers <code>TLS_AES_128_GCM_SHA256</code>, <code>TLS_AES_256_GCM_SHA384</code>, and <code>TLS_CHACHA20_POLY1305_SHA256</code>, plus TLS 1.2 ciphers <code>ECDHE-ECDSA-AES128-GCM-SHA256</code>, <code>ECDHE-RSA-AES128-GCM-SHA256</code>, <code>ECDHE-ECDSA-AES256-GCM-SHA384</code>, <code>ECDHE-RSA-AES256-GCM-SHA384</code>, <code>ECDHE-ECDSA-CHACHA20-POLY1305</code>, <code>ECDHE-RSA-CHACHA20-POLY1305</code>, <code>DHE-RSA-AES128-GCM-SHA256</code>, <code>DHE-RSA-AES256-GCM-SHA384</code>, <code>ECDHE-RSA-AES128-SHA256</code>, <code>ECDHE-RSA-AES128-SHA</code>, and <code>ECDHE-RSA-AES256-SHA</code>.</p>
-<div class="admonition warning">
-<p class="admonition-title">Warning</p>
-<p>Changes affect the cluster-wide TLS configuration, may require a cluster restart to fully apply, and should be verified for compatibility with other applications in the cluster.</p>
-</div>
 <h3 id="ingress-controller">Ingress Controller<a class="headerlink" href="#ingress-controller" title="Permanent link">¤</a></h3>
 <h4 id="ocp_ingress_controller_name">ocp_ingress_controller_name<a class="headerlink" href="#ocp_ingress_controller_name" title="Permanent link">¤</a></h4>
 <p>Name of the Ingress Controller to configure — <code>default</code> (the default cluster Ingress Controller, most common) or any custom Ingress Controller name in your cluster.</p>
@@ -1088,7 +1054,6 @@
 <pre><code class="language-yaml">- hosts: localhost
   any_errors_fatal: true
   vars:
-    ocp_update_ciphers_for_semeru: True
     ocp_ingress_update_timeouts: True
     ocp_ingress_client_timeout: 30s
     ocp_ingress_server_timeout: 30s
@@ -1164,11 +1129,6 @@
                   Role Variables
                 </a>
                   <ul class="md-toc__list">
-                      <li class="md-toc__item">
-                        <a href="#api-server" class="md-toc__link" data-md-level="2">
-                          API Server
-                        </a>
-                      </li>
                       <li class="md-toc__item">
                         <a href="#ingress-controller" class="md-toc__link" data-md-level="2">
                           Ingress Controller
