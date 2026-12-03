@@ -33,6 +33,13 @@
       - mas_instance_id is defined and mas_instance_id != ""
     fail_msg: "mas_instance_id is required to select the databases to restore"
 
+- name: "Fail if S3 bucket or region is not provided"
+  assert:
+    that:
+      - atlas_backup_s3_bucket is defined and atlas_backup_s3_bucket != ""
+      - atlas_backup_s3_region is defined and atlas_backup_s3_region != ""
+    fail_msg: "atlas_backup_s3_bucket and atlas_backup_s3_region are required to read backup metadata from S3"
+
 # 2. Retrieve Atlas API credentials from AWS Secrets Manager
 # -----------------------------------------------------------------------------
 - name: "Fail if Atlas secret name or region is not provided"
@@ -81,10 +88,10 @@
 # -----------------------------------------------------------------------------
 - name: "Read backup info from S3"
   amazon.aws.s3_object:
-    bucket: "{{ atlas_backup_s3_bucket | default('mref-backflow-test-bucket', true) }}"
+    bucket: "{{ atlas_backup_s3_bucket }}"
     object: "releases/{{ catalog_build_id }}/mongo/mongo-backup.txt"
     mode: getstr
-    region: "{{ atlas_backup_s3_region | default('us-east-1', true) }}"
+    region: "{{ atlas_backup_s3_region }}"
   register: atlas_s3_backup_info
 
 - name: "Parse snapshot ID from backup info"

@@ -3141,20 +3141,20 @@ Name of the AWS Secrets Manager secret containing Atlas API credentials.
 #### atlas_backup_s3_bucket
 AWS S3 bucket name used to store and retrieve MongoDB Atlas backup metadata.
 
-- Optional
+- **Required** when `mongodb_provider=atlas` and `mongodb_action=backup|restore|restore-database`
 - Environment Variable: `ATLAS_BACKUP_S3_BUCKET`
-- Default Value: `mref-backflow-test-bucket`
+- Default Value: None
 
 **Purpose**: Specifies the target S3 bucket for uploading (backup) and downloading (restore) the `mongo-backup.txt` metadata file.
 
-**When to use**: Configurable for target staging or production backup buckets (e.g. `massaas-cos-saas-stable-as-s-dev-fra-backup`).
+**When to use**: Required for target staging or production backup buckets (e.g. `massaas-cos-saas-stable-as-s-dev-fra-backup` or `mref-backflow-test-bucket`).
 
 #### atlas_backup_s3_region
 AWS region where the backup S3 bucket is hosted.
 
-- Optional
+- **Required** when `mongodb_provider=atlas` and `mongodb_action=backup|restore|restore-database`
 - Environment Variable: `ATLAS_BACKUP_S3_REGION`
-- Default Value: `us-east-1`
+- Default Value: None
 
 **Purpose**: Specifies the AWS region of the backup S3 bucket (e.g. `us-east-1`, `eu-central-1`).
 

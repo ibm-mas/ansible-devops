@@ -30,6 +30,13 @@
       - mas_instance_id is defined and mas_instance_id != ""
     fail_msg: "mas_instance_id is required to record which MAS instance this backup is for"
 
+- name: "Fail if S3 bucket or region is not provided"
+  assert:
+    that:
+      - atlas_backup_s3_bucket is defined and atlas_backup_s3_bucket != ""
+      - atlas_backup_s3_region is defined and atlas_backup_s3_region != ""
+    fail_msg: "atlas_backup_s3_bucket and atlas_backup_s3_region are required to store backup metadata in S3"
+
 # 2. Retrieve Atlas API credentials from AWS Secrets Manager
 # -----------------------------------------------------------------------------
 - name: "Fail if Atlas secret name or region is not provided"
@@ -179,11 +186,11 @@
 # -----------------------------------------------------------------------------
 - name: "Store backup info in S3"
   amazon.aws.s3_object:
-    bucket: "{{ atlas_backup_s3_bucket | default('mref-backflow-test-bucket', true) }}"
+    bucket: "{{ atlas_backup_s3_bucket }}"
     object: "releases/{{ catalog_build_id }}/mongo/mongo-backup.txt"
     content: "snapshot_id={{ atlas_snapshot_id }}\nsnapshot_timestamp={{ atlas_snapshot_timestamp }}\nexpires_at={{ atlas_snapshot_expires_at }}\nsnapshot_type={{ atlas_snapshot_type }}\nmongod_version={{ atlas_snapshot_mongod_version }}\ncatalog_build_id={{ catalog_build_id }}\ncluster_name={{ atlas_cluster_name }}\nproject_id={{ atlas_project_id }}\nmas_instance_id={{ mas_instance_id }}"
     mode: put
-    region: "{{ atlas_backup_s3_region | default('us-east-1', true) }}"
+    region: "{{ atlas_backup_s3_region }}"
   no_log: true
   ignore_errors: true
   register: atlas_s3_upload
