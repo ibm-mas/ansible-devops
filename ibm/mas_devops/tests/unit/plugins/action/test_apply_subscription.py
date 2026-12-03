@@ -250,7 +250,9 @@ class TestApplySubscription:
     @patch('apply_subscription.applySubscription')
     def test_default_path_does_not_opt_in_to_new_style(self, mock_apply_sub, mock_get_api_client, action_module):
         """Regression: with no approval mode set (no arg, no env var) the library
-        call keeps its legacy shape -- no new-style approval handling kwargs"""
+        call keeps its legacy approval shape -- no new-style approval handling
+        kwargs (the resolved timeout is still passed through, bounding the
+        library's internal waits)"""
         mock_get_api_client.return_value = kubernetes_mocks.create_mock_dynamic_client()
         mock_apply_sub.return_value = kubernetes_mocks.create_mock_subscription(
             name='ibm-sls-sub', namespace='test-namespace', state='AtLatestKnown'
@@ -270,6 +272,49 @@ class TestApplySubscription:
         # With no mode requested the effective mode defaults to Automatic,
         # and it is passed through explicitly
         assert kwargs['installPlanApproval'] == 'Automatic'
+
+    @patch('apply_subscription.get_api_client')
+    @patch('apply_subscription.applySubscription')
+    def test_non_integer_approval_timeout_raises(self, mock_apply_sub, mock_get_api_client, action_module):
+        """A non-integer approval_timeout (task argument or OLM_APPROVAL_TIMEOUT
+        env value) fails with a clean AnsibleError, not a raw ValueError"""
+        mock_get_api_client.return_value = kubernetes_mocks.create_mock_dynamic_client()
+        action_module._task.args = {
+            'namespace': 'test-namespace',
+            'package_name': 'ibm-sls',
+            'approval_timeout': '2 hours'
+        }
+
+        with pytest.raises(AnsibleError) as excinfo:
+            action_module.run()
+
+        assert 'approval timeout must be an integer number of seconds' in str(excinfo.value)
+        mock_apply_sub.assert_not_called()
+
+    @patch('apply_subscription.get_api_client')
+    @patch('apply_subscription.applySubscription')
+    def test_approval_timeout_arg_binds_the_library_waits(self, mock_apply_sub, mock_get_api_client, action_module, monkeypatch):
+        """The resolved approval timeout is passed through to applySubscription,
+        bounding the library's internal waits (InstallPlan generation and
+        completion, subscription completion) with the same budget the gate uses"""
+        monkeypatch.delenv('OLM_APPROVAL_TIMEOUT', raising=False)
+        mock_get_api_client.return_value = kubernetes_mocks.create_mock_dynamic_client()
+        mock_apply_sub.return_value = kubernetes_mocks.create_mock_subscription(
+            name='ibm-sls-sub', namespace='test-namespace', state='AtLatestKnown'
+        )
+
+        action_module._task.args = {
+            'namespace': 'test-namespace',
+            'package_name': 'ibm-sls',
+            'package_channel': '3.x',
+            'approval_timeout': 300
+        }
+
+        result = action_module.run()
+
+        assert result['success'] is True
+        kwargs = mock_apply_sub.call_args.kwargs
+        assert kwargs['timeout'] == 300
 
     @patch('apply_subscription.get_api_client')
     @patch('apply_subscription.applySubscription')
@@ -310,12 +355,69 @@ class TestApplySubscription:
         kwargs = mock_apply_sub.call_args.kwargs
         assert kwargs['installPlanApproval'] == 'Manual'
         assert kwargs['onApprovalRequired'] == 'return'
+        # The resolved wait budget binds the library's internal waits too
+        assert kwargs['timeout'] == 7200
         mock_wait.assert_called_once()
         assert mock_wait.call_args.kwargs['packageName'] == 'ibm-sls'
         assert mock_wait.call_args.kwargs['approvalMode'] == 'Manual'
         # The convergence gate derives its target from the PackageManifest
         # itself; no targetCSV is passed any more
         assert 'targetCSV' not in mock_wait.call_args.kwargs
+
+    @patch('apply_subscription.get_api_client')
+    @patch('apply_subscription.applySubscription')
+    def test_manual_mode_returns_converged_subscription_after_gate(self, mock_apply_sub, mock_get_api_client, action_module, monkeypatch):
+        """The Manual path's result reflects the converged subscription, not the
+        pre-approval snapshot applySubscription released with (state typically
+        UpgradePending at release time)"""
+        monkeypatch.setenv('OLM_APPROVAL_MODE', 'Manual')
+        mock_get_api_client.return_value = kubernetes_mocks.create_mock_dynamic_client()
+
+        stale = kubernetes_mocks.create_mock_subscription(
+            name='ibm-sls-sub', namespace='test-namespace', state='UpgradePending'
+        )
+        stale.to_dict.return_value = {
+            'metadata': {'name': 'ibm-sls-sub', 'namespace': 'test-namespace'},
+            'status': {'state': 'UpgradePending'}
+        }
+        approvalInfo = {
+            'installPlan': 'install-plan-1',
+            'namespace': 'test-namespace',
+            'subscription': 'ibm-sls-sub',
+            'package': 'ibm-sls',
+            'csvNames': ['ibm-sls.v3.8.0'],
+            'currentCSV': None,
+            'targetCSV': 'ibm-sls.v3.8.0',
+            'created': '2026-11-15T10:00:00Z',
+        }
+        mock_apply_sub.return_value = (stale, approvalInfo)
+
+        converged = kubernetes_mocks.create_mock_subscription(
+            name='ibm-sls-sub', namespace='test-namespace', state='AtLatestKnown'
+        )
+        converged.to_dict.return_value = {
+            'metadata': {'name': 'ibm-sls-sub', 'namespace': 'test-namespace'},
+            'status': {'state': 'AtLatestKnown', 'installedCSV': 'ibm-sls.v3.8.0'}
+        }
+
+        action_module._task.args = {
+            'namespace': 'test-namespace',
+            'package_name': 'ibm-sls',
+            'package_channel': '3.x'
+        }
+
+        with patch('apply_subscription.waitForSubscriptionApproval', autospec=True):
+            # The first getSubscription call is the pre-apply mismatch check
+            # (no existing subscription); the second is the post-gate re-fetch
+            with patch('apply_subscription.getSubscription', side_effect=[None, converged]) as mock_get_sub:
+                result = action_module.run()
+
+        assert result['success'] is True
+        assert mock_get_sub.call_count == 2
+        # The returned result is the converged subscription, not the stale
+        # pre-approval snapshot
+        assert result['status']['state'] == 'AtLatestKnown'
+        assert result['status']['installedCSV'] == 'ibm-sls.v3.8.0'
 
     @patch('apply_subscription.get_api_client')
     @patch('apply_subscription.applySubscription')

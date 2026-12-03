@@ -77,18 +77,12 @@
         wait_timeout: 60 #subsequent tasks will fail if the CRD isn't fully created
 
     - name: "Create gpu subscription"
-      kubernetes.core.k8s:
-        apply: yes
-        template: "templates/gpu-subscription.yml.j2"
-        wait: yes
-        wait_timeout: 300
-        wait_condition:
-          type: "CatalogSourcesUnhealthy"
-          status: "False"
-
-    - name: "Wait for install plan approval"
-      ibm.mas_devops.wait_for_subscription_approval:
+      ibm.mas_devops.apply_subscription:
         namespace: "{{ gpu_namespace }}"
+        package_name: gpu-operator-certified
+        package_channel: "{{ gpu_channel }}"
+        catalog_source: "{{ gpu_source }}"
+        catalog_source_namespace: "{{ gpu_source_namespace }}"
 
     - name: "Wait until ClusterPolicy CRD is available"
       include_tasks: "{{ role_path }}/../../common_tasks/wait_for_crd.yml"

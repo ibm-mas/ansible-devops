@@ -37,8 +37,9 @@ class ActionModule(ActionBase):
     argument or the OLM_APPROVAL_MODE environment variable) and an install plan
     is awaiting approval, this module displays what is pending and how to
     approve it, then waits for the approval to be given out-of-band (never
-    approving on your behalf) before returning. The wait budget is the
-    OLM_APPROVAL_TIMEOUT environment variable (default 7200 seconds).
+    approving on your behalf) before returning. The wait budget -- for both
+    this wait and the subscription waits inside mas.devops.olm.applySubscription --
+    is the OLM_APPROVAL_TIMEOUT environment variable (default 7200 seconds).
 
     The effective approval mode is resolved as task argument > OLM_APPROVAL_MODE
     environment variable > Automatic, and is always a concrete value. When the
@@ -95,7 +96,10 @@ class ActionModule(ActionBase):
             raise AnsibleError(f"Error: {e}") from e
         if installPlanApproval is None:
             installPlanApproval = "Automatic"
-        timeout = resolveTaskApprovalTimeout(self._task.args.get("approval_timeout", None))
+        try:
+            timeout = resolveTaskApprovalTimeout(self._task.args.get("approval_timeout", None))
+        except ValueError as e:
+            raise AnsibleError(f"Error: approval timeout must be an integer number of seconds: {e}") from e
 
         # Initialize DynamicClient
         host = self._task.args.get("host", None)
@@ -177,6 +181,7 @@ class ActionModule(ActionBase):
                     startingCSV=startingCSV,
                     onApprovalRequired="return",
                     pollInterval=30,
+                    timeout=timeout,
                 )
                 if isinstance(result, tuple):
                     # applySubscription released with a pending approval: the
@@ -184,6 +189,12 @@ class ActionModule(ActionBase):
                     # approve it (never approving on their behalf)
                     subscription, _ = result
                     waitForSubscriptionApproval(dynClient, display, namespace, packageName=packageName, timeout=timeout, approvalMode="Manual")
+                    # The released snapshot predates the approval (typically
+                    # UpgradePending): re-fetch so the returned result reflects
+                    # the converged state, not the pre-approval one
+                    converged = getSubscription(dynClient, namespace, packageName)
+                    if converged is not None:
+                        subscription = converged
                 else:
                     subscription = result
             else:
@@ -198,6 +209,7 @@ class ActionModule(ActionBase):
                     installMode,
                     installPlanApproval=installPlanApproval,
                     startingCSV=startingCSV,
+                    timeout=timeout,
                 )
         except OLMTimeoutError as e:
             raise AnsibleError(f"Error applying subscription: {e}") from e

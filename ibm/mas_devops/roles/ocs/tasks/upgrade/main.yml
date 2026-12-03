@@ -85,22 +85,16 @@
             value: "redhat-operators"
 
     - name: "Install ODF in Cluster"
-      kubernetes.core.k8s:
-        apply: yes
-        template: "templates/storage/subscription.yaml"
-      vars:
-        storage_operator: odf
-        storage_operator_channel: "stable-{{ ocp_version | regex_search('^([0-9]+)\\.([0-9]+)') }}"
-        storage_operator_source: "redhat-operators"
-        storage_operator_source_namespace: openshift-marketplace
+      ibm.mas_devops.apply_subscription:
+        namespace: openshift-storage
+        package_name: odf-operator
+        package_channel: "stable-{{ ocp_version | regex_search('^([0-9]+)\\.([0-9]+)') }}"
+        catalog_source: redhat-operators
+        catalog_source_namespace: openshift-marketplace
 
     - name: "Wait for install plan approval"
       ibm.mas_devops.wait_for_subscription_approval:
         namespace: openshift-local-storage
-
-    - name: "Wait for install plan approval"
-      ibm.mas_devops.wait_for_subscription_approval:
-        namespace: openshift-storage
 
     # The convergence gates above return only once the subscriptions have
     # reached their channel heads, and the StorageCluster wait below retries

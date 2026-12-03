@@ -86,17 +86,12 @@
     wait_timeout: 60 #subsequent tasks will fail if the CRD isn't fully created
 
 - name: "Create Kubeturbo subscription"
-  kubernetes.core.k8s:
-    template: "templates/kubeturbo-subscription.yml.j2"
-    wait: yes
-    wait_timeout: 300
-    wait_condition:
-      type: 'CatalogSourcesUnhealthy'
-      status: "False"
-
-- name: "Wait for install plan approval"
-  ibm.mas_devops.wait_for_subscription_approval:
+  ibm.mas_devops.apply_subscription:
     namespace: "{{ kubeturbo_namespace }}"
+    package_name: "{{ kubeturbo_package_name }}"
+    package_channel: "{{ kubeturbo_default_channel }}"
+    catalog_source: "{{ kubeturbo_source }}"
+    catalog_source_namespace: "{{ kubeturbo_source_namespace }}"
 
 
 # 6. Deploy Kubeturbo CRD

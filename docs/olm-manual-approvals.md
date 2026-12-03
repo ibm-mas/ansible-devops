@@ -17,17 +17,16 @@ Manual approval mode is controlled with two environment variables:
 !!! note
     These variables are read directly by the `apply_subscription` and
     `wait_for_subscription_approval` modules (task arguments override the
-    environment, the environment overrides the default) and, for the
-    template-based dependency roles, via the `olm_approval_mode` /
-    `olm_approval_timeout` role variables. This is a deliberate deviation from
-    the collection's usual per-role environment variable convention: approval
-    mode applies globally to everything the collection does with subscriptions.
+    environment, the environment overrides the default). This is a deliberate
+    deviation from the collection's usual per-role environment variable
+    convention: approval mode applies globally to everything the collection
+    does with subscriptions.
 
 ## Layering
 
 All approval policy is implemented once in the `mas.devops.olm` module of the
 [python-devops](https://github.com/ibm-mas/python-devops) package (required by
-this collection at `mas-devops >= 100.1.0`): the single-namespace and
+this collection at `mas-devops >= 13.0.0`): the single-namespace and
 cluster-wide convergence waits, the fail-fast on Failed install plans,
 approval mode mismatch detection, the per-namespace deadlines, and
 the notice / approve-command text. The collection's
@@ -168,16 +167,11 @@ settle is deliberately not configurable.
 
 ## Support matrix
 
-- **All roles using the `apply_subscription` module** (suite_install,
-  suite_app_install, sls, db2, cert_manager, grafana, cp4d_service, aiservice,
-  arcgis, servicemesh, ...): full support — subscriptions are created with the
-  effective approval mode and every wait in the flow handles pending approvals.
-- **Template-based dependency roles** (cp4d, dro, eck, kafka, nvidia_gpu,
-  ocp_efs, ocs, turbonomic): subscriptions are rendered with the effective
-  approval mode and each role's gate waits until every subscription in the
-  namespace has reached its channel head (see
-  [Subscription convergence](#subscription-convergence)) — which also covers
-  the install plan generation of just-created subscriptions.
+- **All roles that create OLM subscriptions** (suite_install, suite_app_install,
+  sls, db2, cert_manager, grafana, cp4d, cp4d_service, aiservice, arcgis, dro,
+  eck, kafka, nvidia_gpu, ocp_efs, ocs, servicemesh, turbonomic, ...):
+  subscriptions are created with the `apply_subscription` module using the
+  effective approval mode, and every wait in the flow handles pending approvals.
 - **Update and upgrade flows**: channel changes under manual approval generate
   pending install plans that are waited on before the flow continues. The
   convergence gate returns only once the subscription is at the new channel

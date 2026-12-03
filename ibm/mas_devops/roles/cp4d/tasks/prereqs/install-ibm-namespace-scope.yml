@@ -26,13 +26,12 @@
       - "Catalog source namespace ........................ {{ cpfs_catalog_source_namespace }}"
 
 - name: "Install ibm-namespace-scope-operator subscription"
-  kubernetes.core.k8s:
-    apply: yes
-    template: "templates/namespacescope/subscription.yml.j2"
-
-- name: "Wait for install plan approval"
-  ibm.mas_devops.wait_for_subscription_approval:
+  ibm.mas_devops.apply_subscription:
     namespace: "{{ cpd_operators_namespace }}"
+    package_name: ibm-namespace-scope-operator
+    package_channel: "{{ namespace_scope_channel }}"
+    catalog_source: "{{ cpfs_catalog_source_name }}"
+    catalog_source_namespace: "{{ cpfs_catalog_source_namespace }}"
 
 - name: "Wait ibm-namespace-scope-operator subscription installedCSV version at {{ namespace_scope_channel }}"
   kubernetes.core.k8s_info:

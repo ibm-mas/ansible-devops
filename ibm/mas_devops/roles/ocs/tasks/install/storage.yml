@@ -18,14 +18,13 @@
   register: ocsGroup
 
 - name: "ocs/storage : Openshift Container Storage Operator Subscription"
-  kubernetes.core.k8s:
-    apply: yes
-    template: "templates/storage/subscription.yaml"
-  register: ocsSubscription
-
-- name: "ocs/storage : Wait for install plan approval"
-  ibm.mas_devops.wait_for_subscription_approval:
+  ibm.mas_devops.apply_subscription:
     namespace: openshift-storage
+    package_name: "{{ storage_operator }}-operator"
+    package_channel: "{{ storage_operator_channel }}"
+    catalog_source: "{{ storage_operator_source }}"
+    catalog_source_namespace: "{{ storage_operator_source_namespace }}"
+  register: ocsSubscription
 
 
 # 3. Wait until the StorageCluster CRD is available
