@@ -1,0 +1,48 @@
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: Zookeeper
+metadata:
+  name: zookeeper
+  namespace: "{{ kafka_namespace }}"
+spec:
+  replicas: 3
+  image:
+    application: confluentinc/cp-zookeeper:{{ kafka_version }}
+    init: confluentinc/confluent-init-container:2.9.0
+  dataVolumeCapacity: "{{ zookeeper_storage_size }}"
+  storageClass:
+    name: "{{ zookeeper_storage_class }}"
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: Kafka
+metadata:
+  name: "{{ kafka_cluster_name }}"
+  namespace: "{{ kafka_namespace }}"
+spec:
+  replicas: 3
+  image:
+    application: confluentinc/cp-server:{{ kafka_version }}
+    init: confluentinc/confluent-init-container:2.9.0
+  dataVolumeCapacity: "{{ kafka_storage_size }}"
+  storageClass:
+    name: "{{ kafka_storage_class }}"
+  listeners:
+    internal:
+      authentication:
+        type: scram
+        jaasConfig:
+          secretRef: confluent-kafka-user
+      tls:
+        enabled: true
+    external:
+      authentication:
+        type: scram
+        jaasConfig:
+          secretRef: confluent-kafka-user
+      tls:
+        enabled: true
+      externalAccess:
+        type: route
+  dependencies:
+    zookeeper:
+      endpoint: zookeeper.{{ kafka_namespace }}.svc.cluster.local:2181

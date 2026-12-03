@@ -1,71 +1,233 @@
 ---
-# 1. Validate required parameters
 # -----------------------------------------------------------------------------
-- name: "Assert Confluent Kafka required parameters"
-  ansible.builtin.assert:
-    that:
-      - confluent_bootstrap_servers is defined
-      - confluent_bootstrap_servers != ""
-      - confluent_api_key is defined
-      - confluent_api_key != ""
-      - confluent_api_secret is defined
-      - confluent_api_secret != ""
-    fail_msg: "confluent_bootstrap_servers, confluent_api_key, and confluent_api_secret are required when kafka_provider is confluent"
+# Confluent Kafka Installation (External SaaS / Cloud or In-Cluster CFK)
+# -----------------------------------------------------------------------------
 
-# 2. Parse bootstrap servers into structured list of hosts and ports
-# -----------------------------------------------------------------------------
-- name: "Parse confluent_bootstrap_servers into host/port list"
-  ansible.builtin.set_fact:
-    confluent_hosts: >-
-      {%- set hosts = [] -%}
-      {%- if confluent_bootstrap_servers is string -%}
-        {%- set server_list = confluent_bootstrap_servers.split(',') -%}
-      {%- else -%}
-        {%- set server_list = confluent_bootstrap_servers -%}
-      {%- endif -%}
-      {%- for server in server_list -%}
-        {%- set server_trimmed = server.strip() -%}
-        {%- if server_trimmed | length > 0 -%}
-          {%- set parts = server_trimmed.split(':') -%}
-          {%- set host = parts[0] -%}
-          {%- set port = parts[1] | default('9092') | int -%}
-          {%- set _ = hosts.append({'host': host, 'port': port}) -%}
-        {%- endif -%}
-      {%- endfor -%}
-      {{ hosts }}
-
-# 3. Provide debug
-# -----------------------------------------------------------------------------
-- name: "Debug Confluent Kafka configuration"
-  ansible.builtin.debug:
-    msg:
-      - "Kafka Provider .................. {{ kafka_provider }}"
-      - "Confluent Cluster Name .......... {{ confluent_cluster_name }}"
-      - "Confluent Hosts ................. {{ confluent_hosts }}"
-      - "Confluent API Key / Username .... {{ confluent_api_key }}"
-      - "Confluent SASL Mechanism ........ {{ confluent_sasl_mechanism }}"
-      - "Custom CA Cert provided ......... {{ (confluent_ca_cert is defined and confluent_ca_cert | length > 0) | ternary('Yes', 'No') }}"
-
-# 4. Create KafkaCfg for MAS (if mas_instance_id & mas_config_dir are set)
-# -----------------------------------------------------------------------------
-- name: Debug KafkaCfg creation properties
+# =============================================================================
+# Path A: External Confluent Kafka (Confluent Cloud or Existing Cluster)
+# =============================================================================
+- name: "External Confluent Kafka configuration"
   when:
-    - mas_instance_id is defined
-    - mas_instance_id != ""
-    - mas_config_dir is defined
-    - mas_config_dir != ""
-  ansible.builtin.debug:
-    msg:
-      - "MAS Instance ID .............. {{ mas_instance_id }}"
-      - "MAS Config directory ......... {{ mas_config_dir }}"
+    - confluent_bootstrap_servers is defined
+    - confluent_bootstrap_servers != ""
+  block:
+    - name: "Assert Confluent Kafka credentials for external cluster"
+      ansible.builtin.assert:
+        that:
+          - confluent_api_key is defined
+          - confluent_api_key != ""
+          - confluent_api_secret is defined
+          - confluent_api_secret != ""
+        fail_msg: "confluent_api_key and confluent_api_secret are required when connecting to an external Confluent Kafka cluster"
 
-- name: Save Confluent KafkaCfg to filesystem
+    - name: "Parse confluent_bootstrap_servers into host/port list"
+      ansible.builtin.set_fact:
+        confluent_hosts: >-
+          {%- set hosts = [] -%}
+          {%- if confluent_bootstrap_servers is string -%}
+            {%- set server_list = confluent_bootstrap_servers.split(',') -%}
+          {%- else -%}
+            {%- set server_list = confluent_bootstrap_servers -%}
+          {%- endif -%}
+          {%- for server in server_list -%}
+            {%- set server_trimmed = server.strip() -%}
+            {%- if server_trimmed | length > 0 -%}
+              {%- set parts = server_trimmed.split(':') -%}
+              {%- set host = parts[0] -%}
+              {%- set port = parts[1] | default('9092') | int -%}
+              {%- set _ = hosts.append({'host': host, 'port': port}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ hosts }}
+
+    - name: "Debug External Confluent Kafka configuration"
+      ansible.builtin.debug:
+        msg:
+          - "Kafka Provider .................. {{ kafka_provider }}"
+          - "Confluent Cluster Name .......... {{ confluent_cluster_name }}"
+          - "Confluent Hosts ................. {{ confluent_hosts }}"
+          - "Confluent API Key / Username .... {{ confluent_api_key }}"
+          - "Confluent SASL Mechanism ........ {{ confluent_sasl_mechanism }}"
+          - "Custom CA Cert provided ......... {{ (confluent_ca_cert is defined and confluent_ca_cert | length > 0) | ternary('Yes', 'No') }}"
+
+    - name: Save External Confluent KafkaCfg to filesystem
+      when:
+        - mas_instance_id is defined
+        - mas_instance_id != ""
+        - mas_config_dir is defined
+        - mas_config_dir != ""
+      ansible.builtin.template:
+        src: confluent/confluent_kafkacfg.yml.j2
+        dest: "{{ mas_config_dir }}/kafka-confluent-{{ mas_instance_id }}.yml"
+        mode: "0664"
+
+# =============================================================================
+# Path B: In-Cluster Confluent for Kubernetes (CFK) Deployment
+# =============================================================================
+- name: "In-Cluster Confluent for Kubernetes (CFK) Deployment"
   when:
-    - mas_instance_id is defined
-    - mas_instance_id != ""
-    - mas_config_dir is defined
-    - mas_config_dir != ""
-  ansible.builtin.template:
-    src: confluent/confluent_kafkacfg.yml.j2
-    dest: "{{ mas_config_dir }}/kafka-confluent-{{ mas_instance_id }}.yml"
-    mode: "0664"
+    - confluent_bootstrap_servers is not defined or confluent_bootstrap_servers == ""
+  block:
+    # 1. Load default storage classes
+    - include_tasks: tasks/determine-storage-classes.yml
+
+    # 2. Lookup the packagemanifest for confluent-for-kubernetes
+    - name: Get {{ kafka_operator_name }} package manifest
+      kubernetes.core.k8s_info:
+        api_version: packages.operators.coreos.com/v1
+        kind: PackageManifest
+        name: "{{ kafka_operator_name }}"
+        namespace: openshift-marketplace
+      register: confluent_manifest
+
+    - name: Assert that PackageManifest exists
+      ansible.builtin.assert:
+        that:
+          - confluent_manifest is defined
+          - confluent_manifest.resources is defined
+          - confluent_manifest.resources != None
+          - confluent_manifest.resources | length == 1
+        fail_msg: "PackageManifest not found for '{{ kafka_operator_name }}'. Ensure the certified-operators catalog is available in openshift-marketplace."
+
+    - name: Set the subscription information
+      ansible.builtin.set_fact:
+        kafka_source: "{{ confluent_manifest.resources[0].status.catalogSource }}"
+        kafka_source_namespace: "{{ confluent_manifest.resources[0].status.catalogSourceNamespace }}"
+        kafka_default_channel: "{{ confluent_manifest.resources[0].status.defaultChannel }}"
+
+    # 3. Lookup any existing user secret in the kafka namespace to preserve password
+    - name: "Lookup existing Confluent user secret"
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: confluent-kafka-user
+        namespace: "{{ kafka_namespace }}"
+      register: confluent_user_secret_lookup
+
+    - name: "Set user credentials from existing secret"
+      ansible.builtin.set_fact:
+        kafka_user_password: "{{ confluent_user_secret_lookup.resources[0].data['kafka-jaas.conf'] | b64decode | regex_search('password=\"(.*)\";', '\\1') | first | default(kafka_user_password, true) }}"
+      when:
+        - confluent_user_secret_lookup is defined
+        - confluent_user_secret_lookup.resources is defined
+        - confluent_user_secret_lookup.resources | length > 0
+        - confluent_user_secret_lookup.resources[0].data is defined
+        - confluent_user_secret_lookup.resources[0].data['kafka-jaas.conf'] is defined
+
+    # 4. Debug in-cluster deployment info
+    - name: "Debug CFK deployment information"
+      ansible.builtin.debug:
+        msg:
+          - "Catalog source .................. {{ kafka_source }}"
+          - "Catalog source namespace ........ {{ kafka_source_namespace }}"
+          - "Default channel ................. {{ kafka_default_channel }}"
+          - "Kafka namespace ................. {{ kafka_namespace }}"
+          - "Kafka operator name ............. {{ kafka_operator_name }}"
+          - "Kafka version .................. {{ kafka_version }}"
+          - "Kafka cluster name .............. {{ kafka_cluster_name }}"
+          - "Kafka cluster size .............. {{ kafka_cluster_size }}"
+          - "Kafka storage class ............. {{ kafka_storage_class }}"
+          - "Kafka storage size .............. {{ kafka_storage_size }}"
+          - "Zookeeper storage class ......... {{ zookeeper_storage_class }}"
+          - "Zookeeper storage size .......... {{ zookeeper_storage_size }}"
+          - "Kafka MAS user .................. {{ kafka_user_name }}"
+
+    # 5. Install CFK operator subscription
+    - name: "Install {{ kafka_operator_name }} subscription"
+      kubernetes.core.k8s:
+        apply: yes
+        template: templates/confluent/subscription.yml.j2
+
+    # 6. Wait until Kafka and Zookeeper CRDs are available
+    - name: "Wait until the Zookeeper CRD is available"
+      include_tasks: "{{ role_path }}/../../common_tasks/wait_for_crd.yml"
+      vars:
+        crd_name: zookeepers.platform.confluent.io
+
+    - name: "Wait until the Kafka CRD is available"
+      include_tasks: "{{ role_path }}/../../common_tasks/wait_for_crd.yml"
+      vars:
+        crd_name: kafkas.platform.confluent.io
+
+    # 7. Create user credentials secret
+    - name: "Create Confluent Kafka user credentials secret"
+      kubernetes.core.k8s:
+        apply: yes
+        template: templates/confluent/user_credentials.yml.j2
+
+    # 8. Deploy the Kafka cluster
+    - name: "Create Confluent Kafka Cluster"
+      kubernetes.core.k8s:
+        apply: yes
+        template: "templates/confluent/clusters/{{ kafka_cluster_size }}.yml.j2"
+
+    # 9. Wait for Kafka cluster to be ready
+    - name: "Wait for Confluent Kafka Resource to be ready (60s delay)"
+      kubernetes.core.k8s_info:
+        api_version: platform.confluent.io/v1beta1
+        kind: Kafka
+        name: "{{ kafka_cluster_name }}"
+        namespace: "{{ kafka_namespace }}"
+      register: cfk_cluster_lookup
+      retries: 30
+      delay: 60
+      until:
+        - cfk_cluster_lookup.resources is defined
+        - cfk_cluster_lookup.resources | length > 0
+        - cfk_cluster_lookup.resources[0].status is defined
+        - cfk_cluster_lookup.resources[0].status.phase is defined
+        - cfk_cluster_lookup.resources[0].status.phase == "RUNNING"
+
+    # 10. Extract cluster endpoints and CA certificates
+    - name: "Lookup Confluent Kafka CA Secret"
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "ca-pair-sslcerts"
+        namespace: "{{ kafka_namespace }}"
+      register: cfk_ca_secret_lookup
+
+    - name: "Set Confluent in-cluster facts"
+      ansible.builtin.set_fact:
+        confluent_hosts:
+          - host: "{{ kafka_cluster_name }}.{{ kafka_namespace }}.svc.cluster.local"
+            port: 9092
+        confluent_api_key: "{{ kafka_user_name }}"
+        confluent_api_secret: "{{ kafka_user_password }}"
+        confluent_sasl_mechanism: "SCRAM-SHA-512"
+        confluent_cluster_name: "{{ kafka_cluster_name }}"
+        confluent_ca_cert: "{{ (cfk_ca_secret_lookup.resources[0].data['tls.crt'] | default(cfk_ca_secret_lookup.resources[0].data['ca.crt'] | default(''))) | b64decode }}"
+      when:
+        - cfk_ca_secret_lookup.resources is defined
+        - cfk_ca_secret_lookup.resources | length > 0
+
+    - name: "Set fallback facts if CA secret not found"
+      ansible.builtin.set_fact:
+        confluent_hosts:
+          - host: "{{ kafka_cluster_name }}.{{ kafka_namespace }}.svc.cluster.local"
+            port: 9092
+        confluent_api_key: "{{ kafka_user_name }}"
+        confluent_api_secret: "{{ kafka_user_password }}"
+        confluent_sasl_mechanism: "SCRAM-SHA-512"
+        confluent_cluster_name: "{{ kafka_cluster_name }}"
+      when:
+        - confluent_hosts is not defined
+
+    - name: "Debug Confluent in-cluster facts"
+      ansible.builtin.debug:
+        msg:
+          - "Confluent Host ................. {{ confluent_hosts }}"
+          - "Confluent User ................. {{ confluent_api_key }}"
+          - "Confluent SASL ................. {{ confluent_sasl_mechanism }}"
+
+    # 11. Save KafkaCfg for MAS
+    - name: Save In-Cluster Confluent KafkaCfg to filesystem
+      when:
+        - mas_instance_id is defined
+        - mas_instance_id != ""
+        - mas_config_dir is defined
+        - mas_config_dir != ""
+      ansible.builtin.template:
+        src: confluent/confluent_kafkacfg.yml.j2
+        dest: "{{ mas_config_dir }}/kafka-confluent-{{ mas_instance_id }}.yml"
+        mode: "0664"
