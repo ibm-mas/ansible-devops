@@ -4,13 +4,20 @@ Generate role documentation by copying README files from roles directory.
 This script is used by mkdocs-gen-files plugin to automatically copy role
 README files into the docs/roles directory during the mkdocs build process.
 
+Each README is validated before it is copied: the mkdocs-carbon-theme
+breadcrumbs template crashes with "No first item, sequence was empty" when a
+page has no headings (empty TOC), so a README that is empty or contains no
+markdown headings would otherwise turn into an opaque mkdocs build failure.
+All offending roles are reported together and the build fails fast.
+
 The script will skip generation if the target files already exist, even if
 they are out of date. To regenerate docs, manually delete the docs/roles
 directory before running mkdocs serve/build.
 """
 
-import os
+import re
 from pathlib import Path
+
 import mkdocs_gen_files
 
 # Define the list of roles to document
@@ -115,6 +122,12 @@ if physical_dest_dir.exists() and any(physical_dest_dir.iterdir()):
 else:
     print(f"Generating role documentation from {src_dir} to {dest_dir}")
 
+    # Roles whose README failed validation: (role name, reason)
+    invalid_roles = []
+
+    # ATX-style markdown heading ('#' to '######' followed by whitespace) at the start of a line
+    heading_pattern = re.compile(r"^#{1,6}\s", re.MULTILINE)
+
     # Copy each role's README to the docs/roles directory
     for role in ROLES:
         src_file = src_dir / role / "README.md"
@@ -125,12 +138,28 @@ else:
             with open(src_file, "r", encoding="utf-8") as f:
                 content = f.read()
 
-            # Write to the virtual mkdocs file system
-            with mkdocs_gen_files.open(dest_file, "w") as f:
-                f.write(content)
+            # Fail fast on READMEs that would crash the theme (see module docstring)
+            if not content.strip():
+                print(f"  ✗ Error: {src_file} is empty")
+                invalid_roles.append((role, "empty file"))
+            elif not heading_pattern.search(content):
+                print(f"  ✗ Error: {src_file} contains no markdown headings")
+                invalid_roles.append((role, "no markdown headings"))
+            else:
+                # Write to the virtual mkdocs file system
+                with mkdocs_gen_files.open(dest_file, "w") as f:
+                    f.write(content)
 
-            print(f"  ✓ Copied {role}/README.md -> {dest_file}")
+                print(f"  ✓ Copied {role}/README.md -> {dest_file}")
         else:
             print(f"  ✗ Warning: {src_file} not found, skipping {role}")
+
+    if invalid_roles:
+        details = "\n".join(f"  - {role}: {reason}" for role, reason in invalid_roles)
+        raise SystemExit(
+            f"Role documentation generation failed for {len(invalid_roles)} role(s) — "
+            f"each role README must be non-empty and contain at least one markdown heading "
+            f"(the docs site theme crashes on pages with no headings):\n{details}"
+        )
 
     print(f"Role documentation generation complete!")
