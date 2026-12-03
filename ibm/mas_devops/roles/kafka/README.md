@@ -1,6 +1,6 @@
 # kafka
 
-This role provides support to install a Kafka Cluster using [Strimzi](https://strimzi.io/), [Red Hat AMQ Streams](https://www.redhat.com/en/resources/amq-streams-datasheet), [IBM Event Streams](https://www.ibm.com/cloud/event-streams) or [AWS MSK](https://aws.amazon.com/msk/) and generate configuration that can be directly applied to Maximo Application Suite.
+This role provides support to install or configure a Kafka Cluster using [Strimzi](https://strimzi.io/), [Red Hat AMQ Streams](https://www.redhat.com/en/resources/amq-streams-datasheet), [IBM Event Streams](https://www.ibm.com/cloud/event-streams), [AWS MSK](https://aws.amazon.com/msk/) or [Confluent Kafka](https://www.confluent.io/) and generate configuration that can be directly applied to Maximo Application Suite.
 
 > Both Strimzi and Red Hat AMQ streams component are massively scalable, distributed, and high-performance data streaming platform based on the Apache Kafka project. Both offer a distributed backbone that allows microservices and other applications to share data with high throughput and low latency.
 >
@@ -59,8 +59,14 @@ Also, you need to have AWS user credentials configured via `aws configure` comma
 | [`aws_msk_volume_size`](#aws_msk_volume_size) | No | `100` |
 | [`aws_msk_instance_number`](#aws_msk_instance_number) | No | `3` |
 | [`aws_msk_secret`](#aws_msk_secret) | No | `AmazonMSK_SECRET_{{kafka_cluster_name}}` |
+| [`confluent_bootstrap_servers`](#confluent_bootstrap_servers) | Conditional | None |
+| [`confluent_api_key`](#confluent_api_key) | Conditional | None |
+| [`confluent_api_secret`](#confluent_api_secret) | Conditional | None |
+| [`confluent_sasl_mechanism`](#confluent_sasl_mechanism) | No | `SCRAM-SHA-512` |
+| [`confluent_ca_cert`](#confluent_ca_cert) | No | None |
+| [`confluent_cluster_name`](#confluent_cluster_name) | No | `confluent` |
 
-`mas_instance_id` and `mas_config_dir` are required together to generate the MAS KafkaCfg configuration. The IBM Event Streams variables marked conditional are required when `kafka_provider` is `ibm`, and the AWS MSK variables marked conditional are required when `kafka_provider` is `aws`.
+`mas_instance_id` and `mas_config_dir` are required together to generate the MAS KafkaCfg configuration. The IBM Event Streams variables marked conditional are required when `kafka_provider` is `ibm`, the AWS MSK variables marked conditional are required when `kafka_provider` is `aws`, and the Confluent Kafka variables marked conditional are required when `kafka_provider` is `confluent`.
 
 ### Actions and Providers
 
@@ -76,13 +82,13 @@ Specifies which operation to perform on the Kafka cluster — `install`, `upgrad
 
 #### kafka_provider
 
-Specifies which Kafka provider to use for deployment — `strimzi`, `redhat`, `ibm`, or `aws`.
+Specifies which Kafka provider to use for deployment — `strimzi`, `redhat`, `ibm`, `aws`, or `confluent`.
 
 - **Optional**
 - Environment Variable: `KAFKA_PROVIDER`
 - Default: `strimzi`
 
-`strimzi` (default, recommended) deploys open-source Kafka on OpenShift using the Strimzi operator with no additional license, `redhat` deploys AMQ Streams (requires a separate Red Hat AMQ license not included with MAS), `ibm` provisions IBM Event Streams in IBM Cloud (managed service, requires an IBM Cloud account and incurs costs), and `aws` provisions AWS MSK in your AWS account (managed service, requires an AWS account and incurs costs). Different providers require different additional variables, and `kafka_action=upgrade` is only supported for `strimzi` and `redhat`.
+`strimzi` (default, recommended) deploys open-source Kafka on OpenShift using the Strimzi operator with no additional license, `redhat` deploys AMQ Streams (requires a separate Red Hat AMQ license not included with MAS), `ibm` provisions IBM Event Streams in IBM Cloud (managed service, requires an IBM Cloud account and incurs costs), `aws` provisions AWS MSK in your AWS account (managed service, requires an AWS account and incurs costs), and `confluent` configures Confluent Kafka using SCRAM-SHA-512 authentication. Different providers require different additional variables, and `kafka_action=upgrade` is only supported for `strimzi` and `redhat`.
 
 !!! important
     The MAS license does not include entitlement for Red Hat AMQ Streams — Strimzi is recommended for open-source Kafka.
@@ -387,6 +393,56 @@ AWS MSK Secret name — the secret name must begin with the prefix `AmazonMSK_`.
 - Environment Variable: `AWS_MSK_SECRET`
 - Default: `AmazonMSK_SECRET_{{kafka_cluster_name}}`
 
+### Confluent Kafka Variables
+
+#### confluent_bootstrap_servers
+
+The Confluent Kafka bootstrap server endpoints (e.g. `pkc-xxxx.us-east-1.aws.confluent.cloud:9092`). Can be a single host:port or comma-separated list of host:port pairs.
+
+- **Required** when `kafka_provider` is `confluent`
+- Environment Variable: `CONFLUENT_BOOTSTRAP_SERVERS`
+- Default: None
+
+#### confluent_api_key
+
+The Confluent Kafka API Key / Username for authentication.
+
+- **Required** when `kafka_provider` is `confluent`
+- Environment Variable: `CONFLUENT_API_KEY`
+- Default: None
+
+#### confluent_api_secret
+
+The Confluent Kafka API Secret / Password for authentication.
+
+- **Required** when `kafka_provider` is `confluent`
+- Environment Variable: `CONFLUENT_API_SECRET`
+- Default: None
+
+#### confluent_sasl_mechanism
+
+The SASL mechanism used by Confluent Kafka. Defaults to `SCRAM-SHA-512`.
+
+- **Optional**
+- Environment Variable: `CONFLUENT_SASL_MECHANISM`
+- Default: `SCRAM-SHA-512`
+
+#### confluent_ca_cert
+
+Optional custom CA Certificate content in PEM format if connecting to self-hosted Confluent clusters requiring private PKI.
+
+- **Optional**
+- Environment Variable: `CONFLUENT_CA_CERT`
+- Default: None
+
+#### confluent_cluster_name
+
+Display identifier for the Confluent Kafka cluster.
+
+- **Optional**
+- Environment Variable: `CONFLUENT_CLUSTER_NAME`
+- Default: `confluent`
+
 ## Example Playbook
 
 ```yaml
@@ -397,6 +453,24 @@ AWS MSK Secret name — the secret name must begin with the prefix `AmazonMSK_`.
     kafka_storage_class: ibmc-block-gold
 
     # Generate a KafkaCfg template
+    mas_instance_id: masinst1
+    mas_config_dir: ~/masconfig
+  roles:
+    - ibm.mas_devops.kafka
+```
+
+### Configure Confluent Kafka
+
+```yaml
+- hosts: localhost
+  any_errors_fatal: true
+  vars:
+    kafka_provider: confluent
+    confluent_bootstrap_servers: "pkc-xxxx.us-east-1.aws.confluent.cloud:9092"
+    confluent_api_key: "{{ lookup('env', 'CONFLUENT_API_KEY') }}"
+    confluent_api_secret: "{{ lookup('env', 'CONFLUENT_API_SECRET') }}"
+    confluent_sasl_mechanism: "SCRAM-SHA-512"
+    confluent_cluster_name: "prod-confluent"
     mas_instance_id: masinst1
     mas_config_dir: ~/masconfig
   roles:

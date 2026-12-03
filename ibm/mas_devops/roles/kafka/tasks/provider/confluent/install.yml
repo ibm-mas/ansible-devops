@@ -1,0 +1,71 @@
+---
+# 1. Validate required parameters
+# -----------------------------------------------------------------------------
+- name: "Assert Confluent Kafka required parameters"
+  ansible.builtin.assert:
+    that:
+      - confluent_bootstrap_servers is defined
+      - confluent_bootstrap_servers != ""
+      - confluent_api_key is defined
+      - confluent_api_key != ""
+      - confluent_api_secret is defined
+      - confluent_api_secret != ""
+    fail_msg: "confluent_bootstrap_servers, confluent_api_key, and confluent_api_secret are required when kafka_provider is confluent"
+
+# 2. Parse bootstrap servers into structured list of hosts and ports
+# -----------------------------------------------------------------------------
+- name: "Parse confluent_bootstrap_servers into host/port list"
+  ansible.builtin.set_fact:
+    confluent_hosts: >-
+      {%- set hosts = [] -%}
+      {%- if confluent_bootstrap_servers is string -%}
+        {%- set server_list = confluent_bootstrap_servers.split(',') -%}
+      {%- else -%}
+        {%- set server_list = confluent_bootstrap_servers -%}
+      {%- endif -%}
+      {%- for server in server_list -%}
+        {%- set server_trimmed = server.strip() -%}
+        {%- if server_trimmed | length > 0 -%}
+          {%- set parts = server_trimmed.split(':') -%}
+          {%- set host = parts[0] -%}
+          {%- set port = parts[1] | default('9092') | int -%}
+          {%- set _ = hosts.append({'host': host, 'port': port}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ hosts }}
+
+# 3. Provide debug
+# -----------------------------------------------------------------------------
+- name: "Debug Confluent Kafka configuration"
+  ansible.builtin.debug:
+    msg:
+      - "Kafka Provider .................. {{ kafka_provider }}"
+      - "Confluent Cluster Name .......... {{ confluent_cluster_name }}"
+      - "Confluent Hosts ................. {{ confluent_hosts }}"
+      - "Confluent API Key / Username .... {{ confluent_api_key }}"
+      - "Confluent SASL Mechanism ........ {{ confluent_sasl_mechanism }}"
+      - "Custom CA Cert provided ......... {{ (confluent_ca_cert is defined and confluent_ca_cert | length > 0) | ternary('Yes', 'No') }}"
+
+# 4. Create KafkaCfg for MAS (if mas_instance_id & mas_config_dir are set)
+# -----------------------------------------------------------------------------
+- name: Debug KafkaCfg creation properties
+  when:
+    - mas_instance_id is defined
+    - mas_instance_id != ""
+    - mas_config_dir is defined
+    - mas_config_dir != ""
+  ansible.builtin.debug:
+    msg:
+      - "MAS Instance ID .............. {{ mas_instance_id }}"
+      - "MAS Config directory ......... {{ mas_config_dir }}"
+
+- name: Save Confluent KafkaCfg to filesystem
+  when:
+    - mas_instance_id is defined
+    - mas_instance_id != ""
+    - mas_config_dir is defined
+    - mas_config_dir != ""
+  ansible.builtin.template:
+    src: confluent/confluent_kafkacfg.yml.j2
+    dest: "{{ mas_config_dir }}/kafka-confluent-{{ mas_instance_id }}.yml"
+    mode: "0664"

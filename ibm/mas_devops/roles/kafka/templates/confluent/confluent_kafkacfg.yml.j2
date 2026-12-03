@@ -1,0 +1,48 @@
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+metadata:
+  name: confluent-kafka-credentials-{{ mas_instance_id | lower }}
+  namespace: "mas-{{ mas_instance_id }}-core"
+{% if custom_labels is defined and custom_labels.items() %}
+  labels:
+{% for key, value in custom_labels.items() %}
+    "{{ key }}": "{{ value }}"
+{% endfor %}
+{% endif %}
+data:
+  username: "{{ confluent_api_key | b64encode }}"
+  password: "{{ confluent_api_secret | b64encode }}"
+---
+apiVersion: config.mas.ibm.com/v1
+kind: KafkaCfg
+metadata:
+  name: "{{ mas_instance_id | lower }}-kafka-system"
+  namespace: "mas-{{ mas_instance_id }}-core"
+  labels:
+    mas.ibm.com/configScope: system
+    mas.ibm.com/instanceId: "{{ mas_instance_id }}"
+{% if custom_labels is defined and custom_labels.items() %}
+{% for key, value in custom_labels.items() %}
+    "{{ key }}": "{{ value }}"
+{% endfor %}
+{% endif %}
+spec:
+  displayName: "Confluent Kafka - {{ confluent_cluster_name }}"
+  type: external
+  config:
+    hosts:
+{% for item in confluent_hosts %}
+      - host: "{{ item.host }}"
+        port: {{ item.port }}
+{% endfor %}
+    credentials:
+      secretName: "confluent-kafka-credentials-{{ mas_instance_id | lower }}"
+    saslMechanism: {{ confluent_sasl_mechanism }}
+{% if confluent_ca_cert is defined and confluent_ca_cert | length > 0 %}
+  certificates:
+    - alias: "confluent-ca"
+      crt: |
+        {{ confluent_ca_cert | indent(8) }}
+{% endif %}
