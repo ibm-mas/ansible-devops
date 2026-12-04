@@ -62,7 +62,7 @@ Action to perform on the AI Service instance.
 5. Patches `spec.settings.s3.url` and `spec.settings.s3.ca` on the AIServiceApp (last, so a failed run can be repeated)
 6. Restarts the km deployments and waits for the AIServiceApp to be `Successful`
 
-The data must already be in ODF. Run the `minio` role (`MINIO_ACTION=backup`) and the `cos_bucket` role (`COS_TYPE=odf`, `COS_BUCKET_ACTION=restore`) first. `mas update --migrate-minio-to-ceph` does all three, and so does the sample playbook `playbooks/aiservice_minio_to_ceph.yml`. MinIO is not removed.
+The data must already be in ODF. Run the `minio` role (`MINIO_ACTION=backup`) and the `cos_bucket` role (`COS_TYPE=odf`, `COS_BUCKET_ACTION=restore`) first. `mas update` does all three on a Ceph-era catalog, and so does the sample playbook `playbooks/aiservice_minio_to_ceph.yml`. MinIO is not removed.
 
 **Related variables**: `MINIO_NAMESPACE` (default `minio`), `ODF_BUCKET_NAMESPACE` (default `openshift-storage`), `AISERVICE_UPDATE_S3_SETTLE_SECONDS` (default `60`).
 

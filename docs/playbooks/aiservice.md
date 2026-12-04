@@ -191,7 +191,7 @@ ansible-playbook playbooks/aiservice.yml
 
 Migrate object storage from MinIO to Ceph
 -------------------------------------------------------------------------------
-Moves an existing AI Service instance from the in-cluster MinIO to ODF (Ceph). This is the same sequence that `mas update --migrate-minio-to-ceph` runs:
+Moves an existing AI Service instance from the in-cluster MinIO to ODF (Ceph). This is the same sequence that `mas update` runs when updating to a Ceph-era catalog:
 
 1. `minio` role, `MINIO_ACTION=backup`: back up every MinIO bucket to `MAS_CONFIG_DIR/minio-backup`
 2. `cos_bucket` role, `COS_TYPE=odf` `COS_BUCKET_ACTION=restore`: restore the backup into ODF, one bucket per MinIO bucket
