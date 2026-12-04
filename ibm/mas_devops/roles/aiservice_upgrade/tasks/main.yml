@@ -164,3 +164,15 @@
   when: aiservice_channel is not defined or aiservice_channel == ""
   debug:
     msg: "No action required, no upgrade channel is available"
+
+
+# 8. Update LLM provider settings (optional)
+# -----------------------------------------------------------------------------
+# Runs whether or not the channel changed, so an install that is already on the
+# target channel can still switch LLM provider.  Only the llm_* keys are patched.
+- name: "Update LLM provider settings in the tenant secrets"
+  when:
+    - aiservice_llm_provider is defined and aiservice_llm_provider | length > 0
+    - not aiservice_upgrade_dryrun
+  include_tasks: tasks/update_llm_secret.yml
+
