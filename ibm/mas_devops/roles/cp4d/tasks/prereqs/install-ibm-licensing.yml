@@ -30,9 +30,12 @@
     fail_msg: "The channel available in ibm-licensing-operator-app package manifest ({{ ibm_licensing_available_channel }}) is older than the minimum required version {{ cpd_ibm_licensing_channel }} needed by Cloud Pak for Data {{ cpd_product_version }}!"
 
 - name: "Install IBM Licensing Subscription"
-  kubernetes.core.k8s:
-    apply: yes
-    template: "templates/licensing/subscription.yml.j2"
+  ibm.mas_devops.apply_subscription:
+    namespace: "{{ cpd_cs_control_namespace }}"
+    package_name: ibm-licensing-operator-app
+    package_channel: "{{ cpd_ibm_licensing_channel }}"
+    catalog_source: ibm-operator-catalog
+    catalog_source_namespace: openshift-marketplace
 
 - name: "Wait for ibm-licensing-operator to be ready (60s delay)"
   kubernetes.core.k8s_info:
