@@ -13,7 +13,7 @@
 #
 # Order matters. The AIServiceApp is patched LAST, so a failed run leaves the instance on MinIO and
 # can simply be run again:
-#   1. pre-flight checks (ODF ready, buckets restored, credentials, service CA)
+#   1. pre-flight checks (ODF ready, buckets restored, credentials, service CA), enable the odf-console plugin
 #   2. update aiservice-s3cfg and km-s3-secret, add the service CA to the RHOAI trusted CA bundle
 #   3. copy km-s3-secret to every tenant namespace
 #   4. patch spec.settings.s3 (url + ca) on the AIServiceApp
@@ -36,6 +36,28 @@
       # External ODF can stay Progressing while it works, NooBaa is checked by the playbook
       - aiservice_update_s3_storage_cluster.resources[0].status.phase == 'Ready' or aiservice_update_s3_storage_cluster.resources[0].spec.externalStorage.enable | default(false)
     fail_msg: "ODF StorageCluster in '{{ aiservice_odf_namespace }}' is not Ready. Install ODF (see the ocs role) before migrating."
+
+# Without the odf-console plugin, the AI Service buckets in ODF are not visible in the OpenShift console on some clusters.
+# spec.plugins is replaced as a whole by the merge patch, so the existing plugins are kept in the list.
+- name: "update s3 : Get the console operator config"
+  kubernetes.core.k8s_info:
+    api_version: operator.openshift.io/v1
+    kind: Console
+    name: cluster
+  register: aiservice_update_s3_console
+
+- name: "update s3 : Enable the odf-console plugin"
+  when:
+    - aiservice_update_s3_console.resources | length > 0
+    - "'odf-console' not in (aiservice_update_s3_console.resources[0].spec.plugins | default([], true))"
+  kubernetes.core.k8s:
+    api_version: operator.openshift.io/v1
+    kind: Console
+    name: cluster
+    merge_type: merge
+    definition:
+      spec:
+        plugins: "{{ (aiservice_update_s3_console.resources[0].spec.plugins | default([], true)) + ['odf-console'] }}"
 
 # External ODF: size the NooBaa pv-pool agent (see tasks/odf_pvpool/main.yml)
 - name: "update s3 : Size the NooBaa pv-pool agent for external ODF"

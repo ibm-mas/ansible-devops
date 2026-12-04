@@ -67,6 +67,8 @@ Root password for MinIO console and S3 API access — MinIO requires a password 
 
 The role does not generate a password — set it explicitly and store it securely for future access.
 
+For the `backup` action, when `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` are not set they are read from the environment of the existing MinIO deployment.
+
 ### Storage
 
 #### primary_storage_class

@@ -19,6 +19,19 @@
     that: minio_deployment.resources | length > 0
     fail_msg: "minio deployment '{{ minio_instance_name }}' not found in namespace '{{ minio_namespace }}'"
 
+# MINIO_ROOT_USER / MINIO_ROOT_PASSWORD in the environment win, otherwise they are read from the MinIO deployment
+- name: Set the MinIO credentials
+  no_log: true
+  vars:
+    _env: "{{ minio_deployment.resources[0].spec.template.spec.containers[0].env | default([]) }}"
+  set_fact:
+    minio_root_user: >-
+      {{ lookup('env', 'MINIO_ROOT_USER')
+         | default(_env | selectattr('name', 'equalto', 'MINIO_ROOT_USER') | map(attribute='value') | first | default('minio', true), true) }}
+    minio_root_password: >-
+      {{ lookup('env', 'MINIO_ROOT_PASSWORD')
+         | default(_env | selectattr('name', 'equalto', 'MINIO_ROOT_PASSWORD') | map(attribute='value') | first | default('', true), true) }}
+
 - name: Validate minio service exists
   kubernetes.core.k8s_info:
     api_version: v1

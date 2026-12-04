@@ -193,11 +193,12 @@ Migrate object storage from MinIO to Ceph
 -------------------------------------------------------------------------------
 Moves an existing AI Service instance from the in-cluster MinIO to ODF (Ceph). This is the same sequence that `mas update` runs when updating to a Ceph-era catalog:
 
+0. `ocs` role: install ODF if it is not ready
 1. `minio` role, `MINIO_ACTION=backup`: back up every MinIO bucket to `MAS_CONFIG_DIR/minio-backup`
 2. `cos_bucket` role, `COS_TYPE=odf` `COS_BUCKET_ACTION=restore`: restore the backup into ODF, one bucket per MinIO bucket
 3. `aiservice` role, `AISERVICE_ACTION=update`: point the instance and its tenants at ODF (the ODF service CA is stored as `ca.crt` in `km-s3-secret` and copied to the tenant namespaces), add the same CA to the RHOAI `DSCInitialization` trusted CA bundle if it is not already there, then restart it
 
-If ODF is not ready, the playbook runs the `ocs` role to install it (`LSO_DEVICE_PATH` is the disk it uses, default `/dev/vdb`), then stops before touching MinIO if ODF is still not ready. It also adds `odf-console` to the OpenShift console plugins when it is missing, so the buckets show up in the console. The playbook does nothing for an instance that is not on the in-cluster MinIO. MinIO is **not** removed. The AI Service is unavailable while it restarts.
+The `ocs` role installs ODF when it is not ready (`LSO_DEVICE_PATH` is the disk it uses, default `/dev/vdb`). The restore waits up to 5 minutes for the StorageCluster to be Ready and fails if it is not. The `aiservice` update adds `odf-console` to the OpenShift console plugins when it is missing, so the buckets show up in the console. The playbook does nothing for an instance that is not on the in-cluster MinIO. MinIO is **not** removed. The AI Service is unavailable while it restarts.
 
 ```bash
 export AISERVICE_INSTANCE_ID="<instanceId>"

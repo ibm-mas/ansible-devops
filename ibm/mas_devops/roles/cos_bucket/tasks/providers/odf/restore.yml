@@ -68,12 +68,19 @@
     kind: StorageCluster
     namespace: "{{ odf_bucket_namespace }}"
   register: storage_cluster
+  # The phase can take a little longer than the Available condition to become Ready after a fresh ODF install
+  retries: 10
+  delay: 30
+  until:
+    - storage_cluster.resources | length > 0
+    - storage_cluster.resources[0].status.phase | default('') == 'Ready' or storage_cluster.resources[0].spec.externalStorage.enable | default(false)
+  ignore_errors: true
 
 - name: "odf/restore : Verify ODF is ready"
   assert:
     that:
       - storage_cluster.resources | length > 0
-      - storage_cluster.resources[0].status.phase == 'Ready' or storage_cluster.resources[0].spec.externalStorage.enable | default(false)
+      - storage_cluster.resources[0].status.phase | default('') == 'Ready' or storage_cluster.resources[0].spec.externalStorage.enable | default(false)
     fail_msg: "ODF StorageCluster is not ready. Please install ODF/Ceph first."
 
 # 4. Create missing OBCs (idempotent — skips if already Bound)

@@ -55,7 +55,7 @@ Action to perform on the AI Service instance.
 
 **What `update` does today**: if `spec.settings.s3.url` of the AIServiceApp points at the in-cluster MinIO (`minio-service.<MINIO_NAMESPACE>.svc`), the instance is switched to ODF (Ceph/NooBaa). Any other instance is left unchanged. The existing `bucketPrefix` and bucket names are kept. The switch:
 
-1. Verifies ODF is Ready, that the ODF buckets (named `bucketPrefix` + bucket) exist, and that `noobaa-admin` and `openshift-service-ca.crt` are present
+1. Verifies ODF is Ready, that the ODF buckets (named `bucketPrefix` + bucket) exist, and that `noobaa-admin` and `openshift-service-ca.crt` are present, and adds `odf-console` to the OpenShift console plugins when it is missing so the buckets are visible in the console
 2. Updates `aiservice-s3cfg` and `km-s3-secret` (including the `ca.crt` key) with the ODF credentials and endpoint
 3. Adds the ODF service CA to `spec.trustedCABundle.customCABundle` of the RHOAI `default-dsci` if it is not already there (skipped when the DSCInitialization does not exist)
 4. Copies `km-s3-secret` to every `AIServiceTenant` namespace of the instance
