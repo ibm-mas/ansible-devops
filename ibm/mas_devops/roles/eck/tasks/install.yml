@@ -25,9 +25,13 @@
 # 2. Subscription (openshift-operators)
 # -----------------------------------------------------------------------------
 - name: "install : Create the subscription"
-  kubernetes.core.k8s:
-    apply: yes
-    template: "templates/subscription.yml.j2"
+  ibm.mas_devops.apply_subscription:
+    namespace: openshift-operators
+    package_name: "{{ eck_package }}"
+    package_channel: "{{ eck_default_channel }}"
+    catalog_source: "{{ eck_source }}"
+    catalog_source_namespace: "{{ eck_source_namespace }}"
+    install_mode: AllNamespaces
 
 # 3. Namespace (ECK)
 # -----------------------------------------------------------------------------
@@ -144,7 +148,7 @@
     - _logstash.resources[0].status.version is defined
     - _logstash.resources[0].status.health == "green"
     - _logstash.resources[0].status.availableNodes == _logstash.resources[0].status.availableNodes
-    - _logstash.resources[0].status.version == "{{ eck_version }}"
+    - _logstash.resources[0].status.version == eck_version
 
   retries: 30 # Approximately 30 minutes before we give up
   delay: 60 # 1 minute
