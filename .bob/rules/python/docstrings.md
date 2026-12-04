@@ -109,9 +109,8 @@ def create_subscription(
     Automatically detects default channel and catalog source from PackageManifest if not provided.
     Ensures an OperatorGroup exists before creating the subscription.
 
-    When installPlanApproval is set to "Manual" and a startingCSV is specified, this function will
-    automatically approve the InstallPlan for the first-time installation to move to that startingCSV.
-    Subsequent upgrades will still require manual approval.
+    This function never approves an InstallPlan itself: when installPlanApproval is "Manual", the
+    caller (or a human) is responsible for approving InstallPlans out-of-band.
 
     Args:
         dynClient (DynamicClient): OpenShift Dynamic Client
@@ -124,13 +123,13 @@ def create_subscription(
         installMode (str, optional): Install mode for the OperatorGroup. Defaults to "OwnNamespace".
         installPlanApproval (str, optional): Install plan approval mode ("Automatic" or "Manual"). Defaults to None.
         startingCSV (str, optional): The specific CSV version to install. When combined with Manual approval,
-            the first InstallPlan to this CSV will be automatically approved. Required when installPlanApproval is "Manual". Defaults to None.
+            the InstallPlan to this CSV will wait for out-of-band approval. Defaults to None.
 
     Returns:
         Subscription: The created or updated subscription resource
 
     Raises:
-        OLMException: If the package is not available in any catalog, or if installPlanApproval is "Manual" without a startingCSV
+        OLMException: If the package is not available in any catalog
         NotFoundError: If resources cannot be created
     """
 ```

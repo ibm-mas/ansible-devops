@@ -28,7 +28,7 @@ Action to perform on the Service Mesh installation.
 - Environment Variable: `SERVICEMESH_ACTION`
 - Default: `install`
 
-Valid values are `install` (deploy the Service Mesh operator and instance, the default; the Kiali operator and instance are also deployed when `install_kiali` is set to `true`, either as a playbook variable or through the `INSTALL_KIALI` environment variable), `install-kiali` (deploy only the Kiali operator and instance, without installing Service Mesh), and `uninstall` (remove the Service Mesh and Kiali operators and instances). The catalog channel and starting CSV for both Service Mesh and Kiali can be pinned via the `servicemesh_channel`, `servicemesh_starting_csv`, `kiali_channel`, and `kiali_starting_csv` properties, which use the operator defaults when not provided.
+Valid values are `install` (deploy the Service Mesh operator and instance, the default; the Kiali operator and instance are also deployed when `install_kiali` is set to `true`, either as a playbook variable or through the `INSTALL_KIALI` environment variable), `install-kiali` (deploy only the Kiali operator and instance, without installing Service Mesh), and `uninstall` (remove the Service Mesh and Kiali operators and instances). The catalog channel for both Service Mesh and Kiali can be pinned via the `servicemesh_channel` and `kiali_channel` properties, which use the operator defaults when not provided. Install plan approval follows the collection-wide `OLM_APPROVAL_MODE` (see [OLM Manual Install Plan Approvals](https://ibm-mas.github.io/ansible-devops/olm-manual-approvals/)).
 
 #### servicemesh_channel
 
