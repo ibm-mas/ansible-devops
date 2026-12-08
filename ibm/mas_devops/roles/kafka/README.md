@@ -137,6 +137,8 @@ KAFKA_ACTION=upgrade
 - Validates cluster remains in KRaft mode throughout process
 - Automatically cleans up deprecated ZooKeeper-specific fields
 
+**OLM manual install plan approval**: The install, upgrade, rollback and post-migration operator upgrade all honour `OLM_APPROVAL_MODE` and `OLM_APPROVAL_TIMEOUT`. With `OLM_APPROVAL_MODE=Manual`, each pending install plan is displayed along with the `oc patch installplan/...` command to approve it, and the role waits for the approval to be given out-of-band. The role never approves an install plan on your behalf. A rollback therefore needs two approvals: one for the 2.x operator and one for the upgrade back to the original channel. See [OLM manual approvals](../../../../docs/olm-manual-approvals.md).
+
 **Note**: This feature is **Red Hat AMQ Streams only** because it requires OLM for operator version management. Strimzi community operator doesn't use OLM, so users must manually manage operator versions. The three-phase upgrade process ensures safe migration even when the operator has auto-upgraded to a KRaft-only version.
 
 #### kafka_provider

@@ -11,10 +11,12 @@
     namespace: "{{ kafka_namespace }}"
   register: current_subscription
 
-- name: "Operator Rollback: Extract current channel"
+- name: "Operator Rollback: Extract current channel and catalog source"
   set_fact:
     current_channel: "{{ current_subscription.resources[0].spec.channel }}"
     rollback_channel: "amq-streams-2.9.x"  # Last 2.x channel that supports migration
+    rollback_catalog_source: "{{ current_subscription.resources[0].spec.source }}"
+    rollback_catalog_source_namespace: "{{ current_subscription.resources[0].spec.sourceNamespace }}"
 
 - name: "Operator Rollback: Display rollback plan"
   debug:
@@ -56,31 +58,16 @@
     namespace: "{{ kafka_namespace }}"
     state: absent
 
-- name: "Operator Rollback: Wait for subscription deletion (30 seconds)"
-  pause:
-    seconds: 30
-
-- name: "Operator Rollback: Recreate subscription on {{ rollback_channel }}"
-  kubernetes.core.k8s:
+- name: "Operator Rollback: Wait for subscription to be deleted (up to 5 minutes)"
+  kubernetes.core.k8s_info:
     api_version: operators.coreos.com/v1alpha1
     kind: Subscription
     name: "{{ kafka_operator_name }}"
     namespace: "{{ kafka_namespace }}"
-    definition:
-      metadata:
-        name: "{{ kafka_operator_name }}"
-        namespace: "{{ kafka_namespace }}"
-      spec:
-        channel: "{{ rollback_channel }}"
-        installPlanApproval: Automatic
-        name: "{{ kafka_operator_name }}"
-        source: redhat-operators
-        sourceNamespace: openshift-marketplace
-    state: present
-
-- name: "Operator Rollback: Wait for OLM to create install plan (30 seconds)"
-  pause:
-    seconds: 30
+  register: sub_check
+  until: sub_check.resources | length == 0
+  retries: 30
+  delay: 10
 
 - name: "Operator Rollback: Wait for 3.x CSV to be fully deleted (up to 5 minutes)"
   kubernetes.core.k8s_info:
@@ -106,9 +93,16 @@
   delay: 10
   failed_when: false
 
-- name: "Operator Rollback: Pause for OLM to stabilize (60 seconds)"
-  pause:
-    seconds: 60
+# The approval mode is resolved from OLM_APPROVAL_MODE (default Automatic). Under
+# Manual, this task announces the pending install plan, waits for it to be
+# approved out-of-band and returns once the subscription has converged.
+- name: "Operator Rollback: Recreate subscription on {{ rollback_channel }}"
+  ibm.mas_devops.apply_subscription:
+    namespace: "{{ kafka_namespace }}"
+    package_name: "{{ kafka_operator_name }}"
+    package_channel: "{{ rollback_channel }}"
+    catalog_source: "{{ rollback_catalog_source }}"
+    catalog_source_namespace: "{{ rollback_catalog_source_namespace }}"
 
 - name: "Operator Rollback: Wait for 2.x operator to install (up to 10 minutes)"
   kubernetes.core.k8s_info:
