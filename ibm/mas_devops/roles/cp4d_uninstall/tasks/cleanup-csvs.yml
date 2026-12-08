@@ -1,37 +1,13 @@
 ---
 # Cleanup CP4D ClusterServiceVersions (CSVs)
 # This task file removes all remaining CP4D-related CSVs
+#
+# OLM keeps "copied" CSVs (status.reason == Copied) in other namespaces and recreates them for
+# as long as the original CSV exists, so waiting on a copied CSV never completes. The original
+# CSVs are therefore deleted first (without waiting), copies disappear on their own, and
+# anything that is still present after a bounded wait has its finalizers stripped.
 
-# 1. Get all CSVs in CS control namespace
-# -----------------------------------------------------------------------------
-- name: "Get all CSVs in {{ cpd_cs_control_namespace }}"
-  kubernetes.core.k8s_info:
-    api_version: operators.coreos.com/v1alpha1
-    kind: ClusterServiceVersion
-    namespace: "{{ cpd_cs_control_namespace }}"
-  register: cs_csvs
-
-- name: "Debug: Found CS CSVs"
-  debug:
-    msg: "Found {{ cs_csvs.resources | length }} CSV(s) in {{ cpd_cs_control_namespace }}"
-
-# 2. Delete all CS CSVs
-# -----------------------------------------------------------------------------
-- name: "Delete CSVs from {{ cpd_cs_control_namespace }}"
-  kubernetes.core.k8s:
-    state: absent
-    api_version: operators.coreos.com/v1alpha1
-    kind: ClusterServiceVersion
-    namespace: "{{ cpd_cs_control_namespace }}"
-    name: "{{ item.metadata.name }}"
-    wait: true
-    wait_timeout: "{{ cpd_uninstall_wait_timeout }}"
-  loop: "{{ cs_csvs.resources }}"
-  loop_control:
-    label: "{{ item.metadata.name }}"
-  when: cs_csvs.resources | length > 0
-
-# 3. Get all CSVs in operators namespace
+# 1. Delete the original (non-copied) CSVs in both namespaces
 # -----------------------------------------------------------------------------
 - name: "Get all CSVs in {{ cpd_operators_namespace }}"
   kubernetes.core.k8s_info:
@@ -40,53 +16,117 @@
     namespace: "{{ cpd_operators_namespace }}"
   register: all_csvs
 
-- name: "Debug: Found CSVs"
-  debug:
-    msg: "Found {{ all_csvs.resources | length }} CSV(s) in {{ cpd_operators_namespace }}"
-
-# 4. Delete all CSVs
-# -----------------------------------------------------------------------------
-- name: "Delete CSVs from {{ cpd_operators_namespace }}"
-  kubernetes.core.k8s:
-    state: absent
-    api_version: operators.coreos.com/v1alpha1
-    kind: ClusterServiceVersion
-    namespace: "{{ cpd_operators_namespace }}"
-    name: "{{ item.metadata.name }}"
-    wait: true
-    wait_timeout: "{{ cpd_uninstall_wait_timeout }}"
-  loop: "{{ all_csvs.resources }}"
-  loop_control:
-    label: "{{ item.metadata.name }}"
-  when: all_csvs.resources | length > 0
-
-
-# Wait for deletion confirmation
-# -----------------------------------------------------------------------------
-- name: "Wait for all CSVs to be deleted from {{ cpd_operators_namespace }}"
-  kubernetes.core.k8s_info:
-    api_version: operators.coreos.com/v1alpha1
-    kind: ClusterServiceVersion
-    namespace: "{{ cpd_operators_namespace }}"
-  register: remaining_csvs
-  until: remaining_csvs.resources | length == 0
-  retries: 30  # 5 minutes
-  delay: 10
-  ignore_errors: true
-
-- name: "Wait for all CSVs to be deleted from {{ cpd_cs_control_namespace }}"
+- name: "Get all CSVs in {{ cpd_cs_control_namespace }}"
   kubernetes.core.k8s_info:
     api_version: operators.coreos.com/v1alpha1
     kind: ClusterServiceVersion
     namespace: "{{ cpd_cs_control_namespace }}"
-  register: remaining_cs_csvs
-  until: remaining_cs_csvs.resources | length == 0
-  retries: 30  # 5 minutes
+  register: cs_csvs
+
+- name: "Set fact: CSVs found"
+  set_fact:
+    all_found_csvs: "{{ all_csvs.resources + cs_csvs.resources }}"
+
+- name: "Debug: CSVs found"
+  debug:
+    msg:
+      - "{{ cpd_operators_namespace }}: {{ all_csvs.resources | length }} CSV(s)"
+      - "{{ cpd_cs_control_namespace }}: {{ cs_csvs.resources | length }} CSV(s)"
+      - "CSVs: {{ all_found_csvs | map(attribute='metadata.name') | list }}"
+
+- name: "Delete original CSVs"
+  when: (item.status | default({})).reason | default('') != 'Copied'
+  kubernetes.core.k8s:
+    state: absent
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ item.metadata.namespace }}"
+    name: "{{ item.metadata.name }}"
+    wait: false
+  loop: "{{ all_found_csvs }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+  failed_when: false
+
+# 2. Wait for all CSVs (including copies) to disappear
+# -----------------------------------------------------------------------------
+- name: "Wait for all CSVs to be deleted"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ item }}"
+  register: csv_wait
+  until: csv_wait.resources | length == 0
+  retries: 12  # 2 minutes
   delay: 10
-  ignore_errors: true
+  failed_when: false
+  loop: "{{ [cpd_operators_namespace, cpd_cs_control_namespace] | unique }}"
+
+# 3. Fallback for CSVs that are still present
+# -----------------------------------------------------------------------------
+# Strip finalizers and delete again; a CSV that is still not removable is reported, not fatal.
+- name: "Set fact: remaining CSVs"
+  set_fact:
+    remaining_csvs: "{{ csv_wait.results | map(attribute='resources') | flatten }}"
+
+- name: "Debug: CSVs still present after wait"
+  when: remaining_csvs | length > 0
+  debug:
+    msg: "{{ remaining_csvs | map(attribute='metadata.name') | list }}"
+
+- name: "Remove finalizers from remaining CSVs"
+  when: remaining_csvs | length > 0
+  kubernetes.core.k8s:
+    state: patched
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ item.metadata.namespace }}"
+    name: "{{ item.metadata.name }}"
+    definition:
+      metadata:
+        finalizers: []
+  loop: "{{ remaining_csvs }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+  failed_when: false
+
+- name: "Delete remaining CSVs"
+  when: remaining_csvs | length > 0
+  kubernetes.core.k8s:
+    state: absent
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ item.metadata.namespace }}"
+    name: "{{ item.metadata.name }}"
+    wait: false
+  loop: "{{ remaining_csvs }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+  failed_when: false
+
+- name: "Wait for remaining CSVs to be deleted"
+  when: remaining_csvs | length > 0
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ item }}"
+  register: csv_wait_final
+  until: csv_wait_final.resources | length == 0
+  retries: 6  # 1 minute
+  delay: 10
+  failed_when: false
+  loop: "{{ [cpd_operators_namespace, cpd_cs_control_namespace] | unique }}"
+
+- name: "Warn about CSVs that could not be removed"
+  when: csv_wait_final.results | default([]) | map(attribute='resources', default=[]) | flatten | length > 0
+  debug:
+    msg: >-
+      WARNING: CSVs still present after cleanup:
+      {{ csv_wait_final.results | map(attribute='resources', default=[]) | flatten | map(attribute='metadata.name') | list }}.
+      Continuing; remove them manually if they block namespace deletion.
 
 - name: "CP4D CSVs cleanup complete"
   debug:
-    msg: "All CP4D ClusterServiceVersions have been deleted"
+    msg: "CP4D ClusterServiceVersions cleanup finished"
 
 # Made with Bob

@@ -14,6 +14,7 @@
       - "Delete Namespaces ..................... {{ cpd_uninstall_delete_namespaces }}"
       - "Delete Catalog Sources ................ {{ cpd_uninstall_delete_catalog_sources }}"
       - "Delete Helm Cluster Resources ......... {{ cpd_uninstall_delete_helm_cluster_resources }}"
+      - "Delete Platform CRDs .................... {{ cpd_uninstall_delete_platform_crds }}"
       - "Wait Timeout .......................... {{ cpd_uninstall_wait_timeout }}s"
 
 - name: "Warning: Destructive operation"
@@ -50,10 +51,30 @@
     - name: "Uninstall CP4D Services"
       include_tasks: "uninstall-services.yml"
 
+    # 3.1.1. Uninstall service Helm releases (CPD 5.3.1 and 5.4.0, no-op on CPD 5.2.0)
+    # Service CRs are already gone, so the operators can be removed safely.
+    # ---------------------------------------------------------------------------
+    - name: "Uninstall CP4D service Helm releases"
+      vars:
+        helm_releases: "{{ cpd_uninstall_service_helm_releases }}"
+        helm_releases_description: "CP4D service Helm releases"
+      include_tasks: "uninstall-helm-releases.yml"
+
     # 3.2. Uninstall CP4D Platform
     # ---------------------------------------------------------------------------
     - name: "Uninstall CP4D Platform"
       include_tasks: "uninstall-platform.yml"
+
+    # 3.2.1. Uninstall platform Helm releases (CPD 5.4.0 only, no-op on CPD 5.2.0 / 5.3.1)
+    # Zen and Ibmcpd CRs are already gone. Prerequisites cleanup (licensing, CommonService)
+    # still needs ODLM, IAM and postgresql running, so only zen / cpd-platform / swhcc
+    # are removed here. The rest are removed after the ODLM operands in step 3.3.1.
+    # ---------------------------------------------------------------------------
+    - name: "Uninstall CP4D platform Helm releases (zen, cpd-platform, swhcc)"
+      vars:
+        helm_releases: "{{ cpd_uninstall_platform_helm_releases }}"
+        helm_releases_description: "CP4D platform Helm releases"
+      include_tasks: "uninstall-helm-releases.yml"
 
     # 3.4. Uninstall CP4D Prerequisites
     # ---------------------------------------------------------------------------
@@ -66,6 +87,15 @@
       vars:
         operands_namespace: "{{ cpd_operators_namespace }}"
       include_tasks: "uninstall-operands.yml"
+
+    # 3.3.1. Uninstall CPFS / IAM Helm releases (CPD 5.4.0 only)
+    # ODLM (part of ibm-common-service-operator) has now finished removing operands.
+    # ---------------------------------------------------------------------------
+    - name: "Uninstall CP4D CPFS / IAM Helm releases"
+      vars:
+        helm_releases: "{{ cpd_uninstall_cpfs_helm_releases }}"
+        helm_releases_description: "CP4D CPFS / IAM Helm releases"
+      include_tasks: "uninstall-helm-releases.yml"
 
     # 3.4. Delete NamespaceScope CR
     # -----------------------------------------------------------------------------

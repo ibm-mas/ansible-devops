@@ -2,13 +2,160 @@
 # Uninstall CP4D Prerequisites
 # This task file removes CPFS and IBM Licensing
 
-# 1. Delete IBM Licensing CR
+# 1. Release ODLM's hold on IBM Licensing (CPD 5.4.0 / OLM OperandRequests)
 # -----------------------------------------------------------------------------
+# ODLM recreates the IBMLicensing CR for as long as any OperandRequest asks for
+# the ibm-licensing-operator operand, so those requests must go before the CR.
+#   - CPD 5.4.0 (Helm) creates "licensing-service-request" in cpd_instance_namespace
+#   - CPD 5.2.0 / 5.3.1 (OLM) create "catalog-api-ibm-licensing-request" and similar
+# Requests are discovered by content rather than by name, so every version is
+# covered. When nothing matches (or the namespace has no OperandRequests) all
+# tasks below are no-ops.
+# All namespaces are searched: ODLM acts on an OperandRequest wherever it lives
+# (cpd_instance_namespace, cpd_operators_namespace, cs-control, ibm-licensing, ...).
+- name: "Find OperandRequests that request ibm-licensing-operator"
+  kubernetes.core.k8s_info:
+    api_version: operator.ibm.com/v1alpha1
+    kind: OperandRequest
+  register: licensing_opreq_lookup
+
+- name: "Set fact: OperandRequests requesting IBM Licensing"
+  set_fact:
+    licensing_opreqs: >-
+      {{
+        licensing_opreq_lookup.resources | default([])
+        | map('to_json') | select('search', 'ibm-licensing-operator')
+        | map('from_json') | list
+      }}
+
+- name: "Debug: OperandRequests requesting IBM Licensing"
+  debug:
+    msg: "{{ licensing_opreqs | map(attribute='metadata.name') | list | default(['None'], true) }}"
+
+- name: "Delete OperandRequests that request ibm-licensing-operator"
+  when: licensing_opreqs | length > 0
+  kubernetes.core.k8s:
+    state: absent
+    api_version: operator.ibm.com/v1alpha1
+    kind: OperandRequest
+    namespace: "{{ item.metadata.namespace }}"
+    name: "{{ item.metadata.name }}"
+    wait: false
+  loop: "{{ licensing_opreqs }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+
+- name: "Wait for licensing OperandRequests to be deleted"
+  when: licensing_opreqs | length > 0
+  kubernetes.core.k8s_info:
+    api_version: operator.ibm.com/v1alpha1
+    kind: OperandRequest
+    namespace: "{{ item.metadata.namespace }}"
+    name: "{{ item.metadata.name }}"
+  register: licensing_opreq_status
+  until: licensing_opreq_status.resources | length == 0
+  retries: 12  # 2 minutes
+  delay: 10
+  failed_when: false
+  loop: "{{ licensing_opreqs }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+
+# Fallback: if ODLM could not process the finalizer (e.g. its operand is already gone)
+# force the OperandRequest out so it cannot keep recreating the CR.
+- name: "Remove finalizers from licensing OperandRequests stuck in deletion"
+  when: licensing_opreqs | length > 0 and item.resources | length > 0
+  kubernetes.core.k8s:
+    state: patched
+    api_version: operator.ibm.com/v1alpha1
+    kind: OperandRequest
+    namespace: "{{ item.item.metadata.namespace }}"
+    name: "{{ item.item.metadata.name }}"
+    definition:
+      metadata:
+        finalizers: []
+  loop: "{{ licensing_opreq_status.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.metadata.namespace }}/{{ item.item.metadata.name }}"
+  failed_when: false
+
+# CPD 5.4.0 only: RBAC created next to the OperandRequest so ODLM can bind the
+# licensing upload config/token into cpd_instance_namespace. Absent on 5.2.0 / 5.3.1.
+- name: "Delete CPD 5.4.0 licensing RBAC from {{ cpd_instance_namespace }}"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: rbac.authorization.k8s.io/v1
+    kind: "{{ item.kind }}"
+    namespace: "{{ cpd_instance_namespace }}"
+    name: "{{ item.name }}"
+  loop:
+    - {kind: RoleBinding, name: ibm-licensing-opreq-role-binding}
+    - {kind: Role, name: ibm-licensing-opreq-role}
+
+# 2. Stop the IBM Licensing operator
+# -----------------------------------------------------------------------------
+# The licensing operator itself recreates the IBMLicensing CR "instance" as soon as it is
+# deleted (observed on CPD 5.4.0: the CR is created by manager ibm-licensing-operator, has no
+# owner and no finalizer), so the operator must be gone BEFORE the CR is deleted.
+#   - CPD 5.4.0: plain Deployment in cpd_ibm_licensing_namespace (helm template, no release)
+#   - CPD 5.2.0 / 5.3.1: OLM-managed (Subscription ibm-licensing-operator-app) - OLM restores
+#     a scaled-down Deployment, so the Subscription and CSV are removed instead
+# Everything below is a no-op for whichever variant is not present.
+- name: "Find IBM Licensing operator Subscriptions"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+  register: licensing_sub_lookup
+
+- name: "Delete IBM Licensing operator Subscriptions (OLM)"
+  when: item.spec.name | default('') == 'ibm-licensing-operator-app' or item.metadata.name == 'ibm-licensing-operator-app'
+  kubernetes.core.k8s:
+    state: absent
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    namespace: "{{ item.metadata.namespace }}"
+    name: "{{ item.metadata.name }}"
+  loop: "{{ licensing_sub_lookup.resources | default([]) }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+
+- name: "Find IBM Licensing operator ClusterServiceVersions"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+  register: licensing_csv_lookup
+
+- name: "Delete IBM Licensing operator ClusterServiceVersions (OLM)"
+  when: item.metadata.name is match('ibm-licensing-operator')
+  kubernetes.core.k8s:
+    state: absent
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ item.metadata.namespace }}"
+    name: "{{ item.metadata.name }}"
+  loop: "{{ licensing_csv_lookup.resources | default([]) }}"
+  loop_control:
+    label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+
+- name: "Delete ibm-licensing-operator Deployment from {{ cpd_ibm_licensing_namespace }}"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ cpd_ibm_licensing_namespace }}"
+    name: ibm-licensing-operator
+    wait: true
+    wait_timeout: 120
+  failed_when: false
+
+# 3. Delete IBM Licensing CR
+# -----------------------------------------------------------------------------
+# IBMLicensing is a cluster-scoped CRD in every CPD version (5.2.0, 5.3.1, 5.4.0),
+# so no namespace is used. The CR itself never lives in cpd_cpfs_namespace.
 - name: "Check if IBM Licensing CR exists"
   kubernetes.core.k8s_info:
     api_version: operator.ibm.com/v1alpha1
     kind: IBMLicensing
-    namespace: "{{ cpd_cpfs_namespace }}"
     name: instance
   register: licensing_cr_lookup
 
@@ -18,24 +165,151 @@
     state: absent
     api_version: operator.ibm.com/v1alpha1
     kind: IBMLicensing
-    namespace: "{{ cpd_cpfs_namespace }}"
     name: instance
-    wait: true
-    wait_timeout: "{{ cpd_uninstall_wait_timeout }}"
+    wait: false
 
 - name: "Wait for IBM Licensing CR to be deleted"
   when: licensing_cr_lookup.resources | length > 0
   kubernetes.core.k8s_info:
     api_version: operator.ibm.com/v1alpha1
     kind: IBMLicensing
-    namespace: "{{ cpd_cpfs_namespace }}"
     name: instance
   register: licensing_status
   until: licensing_status.resources | length == 0
-  retries: 60  # 10 minutes
+  retries: 12  # 2 minutes
   delay: 10
+  failed_when: false
 
-# 2. Delete CommonService CR
+# Fallback: the CR is still there, so either something keeps recreating it (ODLM acting on
+# an OperandRequest we did not match, or the CommonService operator) or it carries a finalizer
+# nobody can process. Pause the controllers that can recreate it, force the CR out, then
+# always restore the controllers so the rest of the uninstall can still use ODLM.
+- name: "Force removal of IBM Licensing CR"
+  when: licensing_status.resources | default([]) | length > 0
+  block:
+    - name: "Diagnostics: IBM Licensing CR that could not be deleted"
+      debug:
+        msg:
+          - "creationTimestamp: {{ licensing_status.resources[0].metadata.creationTimestamp | default('') }}"
+          - "deletionTimestamp: {{ licensing_status.resources[0].metadata.deletionTimestamp | default('not set') }}"
+          - "finalizers: {{ licensing_status.resources[0].metadata.finalizers | default([]) }}"
+          - "ownerReferences: {{ licensing_status.resources[0].metadata.ownerReferences | default([]) }}"
+          - "labels: {{ licensing_status.resources[0].metadata.labels | default({}) }}"
+          - "annotations: {{ licensing_status.resources[0].metadata.annotations | default({}) | dict2items | rejectattr('key', 'equalto', 'kubectl.kubernetes.io/last-applied-configuration') | items2dict }}"
+
+    - name: "Find controllers that can recreate the IBM Licensing CR"
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+      register: licensing_controller_lookup
+
+    - name: "Set fact: controllers to pause"
+      set_fact:
+        licensing_controllers: >-
+          {{
+            licensing_controller_lookup.resources
+            | selectattr('metadata.name', 'in', ['operand-deployment-lifecycle-manager', 'ibm-common-service-operator'])
+            | selectattr('spec.replicas', 'defined')
+            | selectattr('spec.replicas', 'gt', 0)
+            | list
+          }}
+
+    - name: "Pause controllers that can recreate the IBM Licensing CR"
+      kubernetes.core.k8s:
+        state: patched
+        api_version: apps/v1
+        kind: Deployment
+        namespace: "{{ item.metadata.namespace }}"
+        name: "{{ item.metadata.name }}"
+        definition:
+          spec:
+            replicas: 0
+      loop: "{{ licensing_controllers }}"
+      loop_control:
+        label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+      failed_when: false
+
+    - name: "Delete IBM Licensing CR (forced)"
+      kubernetes.core.k8s:
+        state: absent
+        api_version: operator.ibm.com/v1alpha1
+        kind: IBMLicensing
+        name: instance
+        wait: false
+      failed_when: false
+
+    - name: "Remove finalizers from IBM Licensing CR"
+      kubernetes.core.k8s:
+        state: patched
+        api_version: operator.ibm.com/v1alpha1
+        kind: IBMLicensing
+        name: instance
+        definition:
+          metadata:
+            finalizers: []
+      failed_when: false
+
+    - name: "Wait for IBM Licensing CR to be deleted (after forced removal)"
+      kubernetes.core.k8s_info:
+        api_version: operator.ibm.com/v1alpha1
+        kind: IBMLicensing
+        name: instance
+      register: licensing_status_final
+      until: licensing_status_final.resources | length == 0
+      retries: 12  # 2 minutes
+      delay: 10
+      failed_when: false
+
+  always:
+    - name: "Restore paused controllers"
+      kubernetes.core.k8s:
+        state: patched
+        api_version: apps/v1
+        kind: Deployment
+        namespace: "{{ item.metadata.namespace }}"
+        name: "{{ item.metadata.name }}"
+        definition:
+          spec:
+            replicas: "{{ item.spec.replicas }}"
+      loop: "{{ licensing_controllers | default([]) }}"
+      loop_control:
+        label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"
+      failed_when: false
+
+- name: "Warn if IBM Licensing CR could not be removed"
+  when: licensing_status_final.resources | default([]) | length > 0
+  debug:
+    msg: >-
+      WARNING: IBM Licensing CR 'instance' still exists and is being recreated or is blocked.
+      Continuing the uninstall; remove it manually afterwards with: oc delete ibmlicensing instance
+
+# 4. Remove the CPD 5.4.0 licensing RBAC
+# -----------------------------------------------------------------------------
+# Created by the ibm-licensing-cluster-scoped chart (helm template, so no Helm release to
+# uninstall). No-op on CPD 5.2.0 / 5.3.1.
+- name: "Delete CPD 5.4.0 licensing RBAC and service accounts from {{ cpd_ibm_licensing_namespace }}"
+  kubernetes.core.k8s:
+    state: absent
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+    namespace: "{{ cpd_ibm_licensing_namespace }}"
+    name: "{{ item.name }}"
+  loop:
+    - {api_version: rbac.authorization.k8s.io/v1, kind: RoleBinding, name: ibm-license-service}
+    - {api_version: rbac.authorization.k8s.io/v1, kind: RoleBinding, name: ibm-license-service-restricted}
+    - {api_version: rbac.authorization.k8s.io/v1, kind: RoleBinding, name: ibm-licensing-operator}
+    - {api_version: rbac.authorization.k8s.io/v1, kind: Role, name: ibm-license-service}
+    - {api_version: rbac.authorization.k8s.io/v1, kind: Role, name: ibm-license-service-restricted}
+    - {api_version: rbac.authorization.k8s.io/v1, kind: Role, name: ibm-licensing-operator}
+    - {api_version: v1, kind: ServiceAccount, name: ibm-license-service}
+    - {api_version: v1, kind: ServiceAccount, name: ibm-license-service-restricted}
+    - {api_version: v1, kind: ServiceAccount, name: ibm-licensing-default-reader}
+    - {api_version: v1, kind: ServiceAccount, name: ibm-licensing-operator}
+  loop_control:
+    label: "{{ item.kind }}/{{ item.name }}"
+  failed_when: false
+
+# 5. Delete CommonService CR
 # -----------------------------------------------------------------------------
 - name: "Check if CommonService CR exists"
   kubernetes.core.k8s_info:

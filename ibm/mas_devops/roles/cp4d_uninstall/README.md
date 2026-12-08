@@ -4,6 +4,8 @@ Uninstall IBM Cloud Pak for Data and all its services from an OpenShift cluster.
 
 The role supports uninstallation of all CP4D components including Watson Studio, Watson Machine Learning, Analytics Engine (Spark), and the CP4D platform itself.
 
+Supported CPD versions: **5.2.0** (OLM), **5.3.1** (OLM platform, Helm services) and **5.4.0** (Helm platform and services). Every step is a no-op when its resources do not exist, so the same run works for all versions.
+
 !!! warning "Destructive Operation"
     This role performs destructive operations that cannot be undone. Always backup critical data before running this role. By default, PVCs are preserved, but this can be changed with the `cpd_uninstall_delete_pvcs` variable.
 
@@ -11,15 +13,20 @@ The role supports uninstallation of all CP4D components including Watson Studio,
 
 The role follows a specific order to ensure clean uninstallation:
 
-1. **Services** - Watson Studio, Watson Machine Learning, Spark, CCS, DataRefinery
-2. **Platform** - ZenService and Ibmcpd custom resources
-3. **Prerequisites** - CPFS, NamespaceScope, IBM Licensing
-4. **ODLM Cleanup** - OperandRequest, OperandConfig, and OperandRegistry resources in both instance and operators namespaces
+1. **Services** - Watson Studio, Watson Machine Learning, Spark, CCS, DataRefinery, then their Helm releases (5.3.1+)
+2. **Platform** - ZenService and Ibmcpd custom resources, then the `zen`, `cpd-platform` and `ibm-swhcc` Helm releases (5.4.0)
+3. **Prerequisites** - OperandRequests that request `ibm-licensing-operator`, the IBM Licensing CR and operator, then CPFS and NamespaceScope
+4. **ODLM Cleanup** - OperandRequest, OperandConfig, and OperandRegistry resources in both instance and operators namespaces, then the IAM, PostgreSQL and Common Service Helm releases (5.4.0)
 5. **Subscriptions** - All remaining operator subscriptions
 6. **CSVs** - All ClusterServiceVersions
-7. **Catalog Sources** - CP4D-specific catalog sources and ConfigMaps
-8. **PVCs** - Persistent Volume Claims (optional, disabled by default)
-9. **Namespaces** - All CP4D-related namespaces (optional, disabled by default)
+7. **Helm cluster-scoped resources** - CRDs, ClusterRoles, ClusterRoleBindings and webhooks left behind by Helm charts
+8. **Catalog Sources** - CP4D-specific catalog sources and ConfigMaps
+9. **PVCs** - Persistent Volume Claims (optional, disabled by default)
+10. **Namespaces** - All CP4D-related namespaces (optional, disabled by default)
+
+### IBM Licensing
+
+`IBMLicensing` is a cluster-scoped resource that the licensing operator recreates as soon as it is deleted, so the role stops the operator first (Deployment in `cpd_ibm_licensing_namespace` on 5.4.0, Subscription and CSV on 5.2.0/5.3.1) and then deletes the CR. It also removes any OperandRequest that requests `ibm-licensing-operator`, so ODLM cannot recreate it either. If the CR is still present after the wait, the role pauses ODLM and the common-service operator, strips finalizers, restores them, and continues with a warning instead of hanging.
 
 ## Role Variables
 
@@ -36,6 +43,7 @@ The role follows a specific order to ensure clean uninstallation:
 | [`cpd_uninstall_delete_namespaces`](#cpd_uninstall_delete_namespaces) | No | `false` |
 | [`cpd_uninstall_delete_catalog_sources`](#cpd_uninstall_delete_catalog_sources) | No | `true` |
 | [`cpd_uninstall_delete_helm_cluster_resources`](#cpd_uninstall_delete_helm_cluster_resources) | No | `true` |
+| [`cpd_uninstall_delete_platform_crds`](#cpd_uninstall_delete_platform_crds) | No | `false` |
 | [`cpd_uninstall_wait_timeout`](#cpd_uninstall_wait_timeout) | No | `1200` |
 
 ### Namespaces
@@ -149,13 +157,23 @@ Set to `false` if you plan to reinstall CP4D soon; catalog sources can be recrea
 
 #### cpd_uninstall_delete_helm_cluster_resources
 
-Delete the Helm cluster-scoped resources (CRDs, ClusterRole, ClusterRoleBinding) installed by the CPD 5.3.1 Helm cluster-scoped charts — `true` or `false`.
+Delete the Helm cluster-scoped resources (CRDs, ClusterRole, ClusterRoleBinding) installed by the CPD 5.3.1 and 5.4.0 Helm cluster-scoped charts — `true` or `false`.
 
 - **Optional**
 - Environment Variable: `CPD_UNINSTALL_DELETE_HELM_CLUSTER_RESOURCES`
 - Default: `true`
 
 Safe to run on any CPD version — resources that do not exist are silently skipped. Set to `false` only if you want to preserve the CRDs for manual management.
+
+#### cpd_uninstall_delete_platform_crds
+
+Also delete the platform CRDs (Zen, Ibmcpd, IAM, PostgreSQL, ODLM, ...) installed by the CPD 5.4.0 platform charts — `true` or `false`.
+
+- **Optional**
+- Environment Variable: `CPD_UNINSTALL_DELETE_PLATFORM_CRDS`
+- Default: `false`
+
+Only applies when `cpd_uninstall_delete_helm_cluster_resources` is `true`. These CRDs can be shared with other workloads on the cluster, so they are kept by default.
 
 #### cpd_uninstall_wait_timeout
 

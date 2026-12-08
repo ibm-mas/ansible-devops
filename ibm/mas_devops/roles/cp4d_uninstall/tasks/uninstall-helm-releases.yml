@@ -1,0 +1,50 @@
+---
+# Uninstall CP4D Helm releases
+# Removes the namespace-scoped Helm releases installed by CPD:
+#   - CPD 5.2.0: nothing to do (everything is OLM-managed)
+#   - CPD 5.3.1: service releases (wsl, wml, spark and their dependencies)
+#   - CPD 5.4.0: service releases and platform releases (zen, cpd-platform, postgresql, ...)
+#
+# Parameters expected:
+# - helm_releases: list of {name, namespace} to uninstall, in order
+# - helm_releases_description: label used in log messages
+#
+# Releases that are not installed are skipped. If helm is not available (e.g. OLM-only
+# installation) the whole file is a no-op.
+
+# 1. Detect installed releases
+# -----------------------------------------------------------------------------
+- name: "List installed Helm releases"
+  command: helm list --all-namespaces --output json
+  register: helm_list_result
+  changed_when: false
+  failed_when: false
+
+- name: "Set fact: installed Helm releases"
+  set_fact:
+    helm_installed: "{{ (helm_list_result.stdout | default('[]', true) | from_json) if (helm_list_result.rc | default(1) == 0) else [] }}"
+
+- name: "Debug: {{ helm_releases_description }} to uninstall"
+  debug:
+    msg: "{{ helm_releases | selectattr('name', 'in', helm_installed | map(attribute='name') | list) | map(attribute='name') | list }}"
+
+# 2. Uninstall releases
+# -----------------------------------------------------------------------------
+# No --wait: operators and their CRs are removed together, so a CR that still carries a
+# finalizer must not block the uninstall. Stuck CRs are handled by cleanup-helm-cluster-resources.yml.
+- name: "Uninstall {{ helm_releases_description }}"
+  when: helm_installed | selectattr('name', 'equalto', item.name) | selectattr('namespace', 'equalto', item.namespace) | list | length > 0
+  command: helm uninstall {{ item.name }} --namespace {{ item.namespace }} --timeout 5m
+  register: helm_uninstall_result
+  failed_when: false
+  loop: "{{ helm_releases }}"
+  loop_control:
+    label: "{{ item.namespace }}/{{ item.name }}"
+
+- name: "Warn about Helm releases that failed to uninstall"
+  when: item.rc is defined and item.rc != 0
+  debug:
+    msg: "WARNING: helm uninstall {{ item.item.namespace }}/{{ item.item.name }} failed: {{ item.stderr | default(item.msg | default('')) }}"
+  loop: "{{ helm_uninstall_result.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.namespace }}/{{ item.item.name }}"

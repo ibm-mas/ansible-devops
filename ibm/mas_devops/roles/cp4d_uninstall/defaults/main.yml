@@ -23,11 +23,180 @@ cpd_uninstall_delete_namespaces: "{{ lookup('env', 'CPD_UNINSTALL_DELETE_NAMESPA
 # Delete custom catalog sources
 cpd_uninstall_delete_catalog_sources: "{{ lookup('env', 'CPD_UNINSTALL_DELETE_CATALOG_SOURCES') | default('true', true) | bool }}"
 
-# Delete Helm cluster-scoped resources (CRDs, ClusterRole, ClusterRoleBinding)
-# These are installed by CPD 5.3.1 Helm cluster-scoped charts (helm template | oc apply)
-# Safe to run on any CPD version - silently skips resources that do not exist
+# Delete Helm cluster-scoped resources (CRDs, ClusterRole, ClusterRoleBinding, webhooks)
+# These are installed by the CPD Helm cluster-scoped charts (helm template | apply):
+#   - CPD 5.3.1: service charts (wsl, wml, spark and their dependencies)
+#   - CPD 5.4.0: service charts and all platform charts (CPFS, IAM, postgresql, zen, cpd-platform, licensing, ...)
+# Safe to run on any CPD version (5.2.0, 5.3.1, 5.4.0) - silently skips resources that do not exist
 # Set to false only if you want to preserve CRDs for manual management
 cpd_uninstall_delete_helm_cluster_resources: "{{ lookup('env', 'CPD_UNINSTALL_DELETE_HELM_CLUSTER_RESOURCES') | default('true', true) | bool }}"
+
+# Also delete the shared platform CRDs (CPFS/ODLM, IAM, postgresql, ibm-pg, zen, cpd-platform, swhcc, licensing)
+# These CRDs may be used by other IBM products on the same cluster, so they are preserved by default.
+# Only takes effect when cpd_uninstall_delete_helm_cluster_resources is true.
+cpd_uninstall_delete_platform_crds: "{{ lookup('env', 'CPD_UNINSTALL_DELETE_PLATFORM_CRDS') | default('false', true) | bool }}"
+
+# Helm releases installed by CPD (CPD 5.3.1 services, CPD 5.4.0 services and platform)
+# -----------------------------------------------------------------------------
+# Uninstalled in this order. Releases that are not installed (e.g. everything on CPD 5.2.0, platform
+# releases on CPD 5.3.1) are skipped. Release names match the cp4d / cp4d_service roles.
+cpd_uninstall_service_helm_releases:
+  - {name: wsl, namespace: "{{ cpd_instance_namespace }}"}
+  - {name: wml, namespace: "{{ cpd_instance_namespace }}"}
+  - {name: spark, namespace: "{{ cpd_instance_namespace }}"}
+  - {name: ws-runtimes, namespace: "{{ cpd_instance_namespace }}"}
+  - {name: datarefinery, namespace: "{{ cpd_instance_namespace }}"}
+  - {name: ccs, namespace: "{{ cpd_instance_namespace }}"}
+  - {name: ibm-redis-cp, namespace: "{{ cpd_instance_namespace }}"}
+  - {name: opensearch, namespace: "{{ cpd_instance_namespace }}"}
+
+# Platform releases removed right after the Zen / Ibmcpd CRs (CPD 5.4.0 only)
+cpd_uninstall_platform_helm_releases:
+  - {name: zen, namespace: "{{ cpd_operators_namespace }}"}
+  - {name: cpd-platform, namespace: "{{ cpd_operators_namespace }}"}
+  - {name: ibm-swhcc, namespace: "{{ cpd_operators_namespace }}"}
+
+# CPFS / IAM / postgresql releases removed last, after ODLM has finished removing operands (CPD 5.4.0 only).
+# The postgresql operators must outlive ODLM's cleanup of the EDB Cluster CRs, and ODLM
+# (part of ibm-common-service-operator) must be the last operator to go.
+cpd_uninstall_cpfs_helm_releases:
+  - {name: ibm-iam-operator, namespace: "{{ cpd_operators_namespace }}"}
+  - {name: ibm-pg-operator, namespace: "{{ cpd_operators_namespace }}"}
+  - {name: postgresql, namespace: "{{ cpd_operators_namespace }}"}
+  - {name: ibm-common-service-operator, namespace: "{{ cpd_operators_namespace }}"}
+
+# CRDs installed by service Helm cluster-scoped charts (CPD 5.3.1 and 5.4.0)
+cpd_uninstall_service_crds:
+  - clusters.opensearch.cloudpackopen.ibm.com    # opencontent-opensearch-cluster-scoped
+  - nodepools.opensearch.cloudpackopen.ibm.com   # opencontent-opensearch-cluster-scoped (CPD 5.4.0)
+  - ccs.ccs.cpd.ibm.com                          # ccs-cluster-scoped
+  - runtimeassemblies.runtimes.ibm.com           # ccs-cluster-scoped (CPD 5.4.0)
+  - datarefinery.datarefinery.cpd.ibm.com        # datarefinery-cluster-scoped
+  - notebookruntimes.ws.cpd.ibm.com              # ws-runtimes-cluster-scoped
+  - rediscps.redis.ibm.com                       # ibm-redis-cp-cluster-scoped
+  - wmlbases.wml.cpd.ibm.com                     # wml-cluster-scoped
+  - analyticsengines.ae.cpd.ibm.com              # analyticsengine-cluster-scoped
+  - imagecaches.wxd.ibm.com                      # analyticsengine-cluster-scoped (CPD 5.4.0)
+  - ws.ws.cpd.ibm.com                            # ws-cluster-scoped
+
+# CRDs installed by platform Helm cluster-scoped charts (CPD 5.4.0) - only deleted when
+# cpd_uninstall_delete_platform_crds is true
+cpd_uninstall_platform_crds:
+  # ibm-common-service-operator-cluster-scoped (CPFS / ODLM)
+  - commonservices.operator.ibm.com
+  - operandbindinfos.operator.ibm.com
+  - operandconfigs.operator.ibm.com
+  - operandregistries.operator.ibm.com
+  - operandrequests.operator.ibm.com
+  - operatorconfigs.operator.ibm.com
+  # ibm-iam-operator-cluster-scoped
+  - authentications.operator.ibm.com
+  - clients.oidc.security.ibm.com
+  - commonwebuis.operators.ibm.com
+  - navconfigurations.foundation.ibm.com
+  - switcheritems.operators.ibm.com
+  # postgresql-cluster-scoped
+  - backups.postgresql.k8s.enterprisedb.io
+  - clusterimagecatalogs.postgresql.k8s.enterprisedb.io
+  - clusters.postgresql.k8s.enterprisedb.io
+  - databases.postgresql.k8s.enterprisedb.io
+  - failoverquorums.postgresql.k8s.enterprisedb.io
+  - imagecatalogs.postgresql.k8s.enterprisedb.io
+  - poolers.postgresql.k8s.enterprisedb.io
+  - publications.postgresql.k8s.enterprisedb.io
+  - scheduledbackups.postgresql.k8s.enterprisedb.io
+  - subscriptions.postgresql.k8s.enterprisedb.io
+  # ibm-pg-operator-cluster-scoped
+  - backups.pg.ibm.com
+  - clusterimagecatalogs.pg.ibm.com
+  - clusters.pg.ibm.com
+  - databases.pg.ibm.com
+  - failoverquorums.pg.ibm.com
+  - imagecatalogs.pg.ibm.com
+  - poolers.pg.ibm.com
+  - publications.pg.ibm.com
+  - scheduledbackups.pg.ibm.com
+  - subscriptions.pg.ibm.com
+  # ibm-swhcc / cpd-platform / zen cluster-scoped charts
+  - ibmswhccs.swh.ibm.com
+  - ibmcpds.cpd.ibm.com
+  - zenextensions.zen.cpd.ibm.com
+  - zenservices.zen.cpd.ibm.com
+  # ibm-licensing-cluster-scoped
+  - ibmlicensings.operator.ibm.com
+  - ibmlicensingdefinitions.operator.ibm.com
+  - ibmlicensingmetadatas.operator.ibm.com
+  - ibmlicensingquerysources.operator.ibm.com
+
+# ClusterRoles installed by Helm cluster-scoped charts. Names that embed the operators namespace
+# follow the chart naming (<name>-<cpd_operators_namespace>[-edit]).
+cpd_uninstall_cluster_roles:
+  # ibm-licensing-cluster-scoped (CPD 5.4.0)
+  - ibm-licensing-opreqs-role
+  - ibm-license-service
+  - ibm-license-service-restricted
+  - ibm-licensing-default-reader
+  - ibm-licensing-operator
+  # ibm-iam-operator / ibm-pg-operator / postgresql (CPD 5.4.0)
+  - "ibm-iam-operator-{{ cpd_operators_namespace }}"
+  - "ibm-pg-operator-{{ cpd_operators_namespace }}"
+  - "postgresql-operator-controller-manager-{{ cpd_operators_namespace }}"
+  - "backups.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "clusterimagecatalogs.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "clusters.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "databases.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "failoverquorums.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "imagecatalogs.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "poolers.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "publications.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "scheduledbackups.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  - "subscriptions.postgresql.k8s.enterprisedb.io-v1-{{ cpd_operators_namespace }}-edit"
+  # ibm-swhcc / cpd-platform / zen (CPD 5.4.0)
+  - ibm-swhcc-operator-cluster-role
+  - ibmswhccs.swh.ibm.com-v1-edit
+  - "ibmcpds.cpd.ibm.com-v1-{{ cpd_operators_namespace }}-edit"
+  - "ibm-zen-operator-cluster-role-{{ cpd_operators_namespace }}"
+  - "ibm-zen-operator-rsi-cluster-role-{{ cpd_operators_namespace }}"
+  - "zen-lite-cluster-role-{{ cpd_operators_namespace }}-edit"
+  # Services (CPD 5.3.1 and 5.4.0)
+  - "ae.cpd.ibm.com-v1-{{ cpd_operators_namespace }}-edit"
+  - "ccs.ccs.cpd.ibm.com-v1-{{ cpd_operators_namespace }}-edit"
+  - "datarefinery.datarefinery.cpd.ibm.com-v1beta1-{{ cpd_operators_namespace }}-edit"
+  - "rediscps.redis.ibm.com-v1-{{ cpd_operators_namespace }}-edit"
+  - "clusters.opensearch.cloudpackopen.ibm.com-v1-{{ cpd_operators_namespace }}-edit"
+  - "wmlbases.wml.cpd.ibm.com-v1-{{ cpd_operators_namespace }}-edit"
+  - "notebookruntimes.ws.cpd.ibm.com-v1beta1-{{ cpd_operators_namespace }}-edit"
+  - "ws.ws.cpd.ibm.com-v1-{{ cpd_operators_namespace }}-edit"
+  # OpenSearch operator (created by cp4d_service for CPD 5.3.1+)
+  - ibm-opensearch-operator-manager-role
+
+cpd_uninstall_cluster_role_bindings:
+  # ibm-licensing-cluster-scoped (CPD 5.4.0)
+  - ibm-licensing-opreqs-role-binding
+  - ibm-license-service
+  - ibm-license-service-restricted
+  - ibm-licensing-default-reader
+  - ibm-licensing-operator
+  - ibm-license-service-cluster-monitoring-view
+  # Platform (CPD 5.4.0)
+  - "ibm-iam-operator-{{ cpd_operators_namespace }}"
+  - "ibm-pg-operator-rolebinding-{{ cpd_operators_namespace }}"
+  - "postgresql-operator-controller-manager-{{ cpd_operators_namespace }}"
+  - ibm-swhcc-operator-cluster-role-binding
+  - "ibm-zen-operator-cluster-role-binding-{{ cpd_operators_namespace }}"
+  - "ibm-zen-operator-rsi-cluster-role-binding-{{ cpd_operators_namespace }}"
+  # OpenSearch operator (created by cp4d_service for CPD 5.3.1+)
+  - ibm-opensearch-operator-manager-rolebinding
+
+# Webhook configurations installed by the postgresql / ibm-pg-operator cluster-scoped charts (CPD 5.4.0).
+# Leftover webhooks point at services that no longer exist and block creation of matching resources.
+cpd_uninstall_mutating_webhooks:
+  - "ibm-pg-mutating-webhook-configuration-{{ cpd_operators_namespace }}"
+  - "postgresql-operator-mutating-webhook-configuration-{{ cpd_operators_namespace }}"
+
+cpd_uninstall_validating_webhooks:
+  - "ibm-pg-validating-webhook-configuration-{{ cpd_operators_namespace }}"
+  - "postgresql-operator-validating-webhook-configuration-{{ cpd_operators_namespace }}"
 
 # Wait timeout for resource deletion (seconds)
 cpd_uninstall_wait_timeout: "{{ lookup('env', 'CPD_UNINSTALL_WAIT_TIMEOUT') | default('1200', true) | int }}"
