@@ -53,9 +53,13 @@
   delay: 10
   failed_when: false
 
-- name: "Post-Migration Upgrade: Pause for OLM to stabilize and operator transition (90 seconds)"
-  pause:
-    seconds: 90
+# Under Manual approval this announces the pending install plan(s), waits for
+# them to be approved out-of-band, and returns once the subscription has reached
+# the head of the channel.
+- name: "Post-Migration Upgrade: Wait for install plan approval"
+  ibm.mas_devops.wait_for_subscription_approval:
+    namespace: "{{ kafka_namespace }}"
+    package_name: "{{ kafka_operator_name }}"
 
 - name: "Post-Migration Upgrade: Wait for new operator to install (up to 10 minutes)"
   kubernetes.core.k8s_info:
