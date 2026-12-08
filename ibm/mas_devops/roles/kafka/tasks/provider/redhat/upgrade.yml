@@ -3,6 +3,9 @@
 # -----------------------------------------------------------------------------
 - include_tasks: tasks/determine-storage-classes.yml
 
+# Work out which kafka.strimzi.io API version the installed operator serves
+- include_tasks: tasks/provider/redhat/detect-kafka-api-version.yml
+
 # 2. Lookup Kafka namespace
 # -------------------------------------------------------------------------
 - name: "Lookup Namespace: {{ kafka_namespace }}"
@@ -50,7 +53,7 @@
 
 - name: "Get the Kafka CR instance"
   kubernetes.core.k8s_info:
-    api_version: kafka.strimzi.io/v1
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
     kind: Kafka
     namespace: "{{ kafka_namespace }}"
     name: "{{ kafka_cluster_name }}"
