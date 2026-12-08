@@ -4,10 +4,11 @@ Action plugin specific fixtures.
 This module provides fixtures specifically for testing action plugins,
 including common setup for ActionModule instantiation.
 """
-import pytest
-from unittest.mock import Mock
-import sys
 import os
+import sys
+from unittest.mock import Mock
+
+import pytest
 
 # This code runs when conftest.py is loaded, BEFORE test collection
 # Path structure: ibm/mas_devops/tests/unit/plugins/action/conftest.py
@@ -16,6 +17,17 @@ plugins_action_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '.
 
 if plugins_action_path not in sys.path:
     sys.path.insert(0, plugins_action_path)
+
+
+@pytest.fixture(autouse=True)
+def isolate_olm_approval_env(monkeypatch):
+    """
+    Remove the OLM approval environment variables for every action plugin
+    test, so tests are deterministic regardless of the developer's shell.
+    Tests that exercise the env var behavior set it explicitly.
+    """
+    monkeypatch.delenv("OLM_APPROVAL_MODE", raising=False)
+    monkeypatch.delenv("OLM_APPROVAL_TIMEOUT", raising=False)
 
 
 @pytest.fixture

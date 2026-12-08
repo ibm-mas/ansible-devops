@@ -5,9 +5,9 @@
 - name: "Fail if required properties are not provided"
   assert:
     that:
-      - mas_instance_id is defined and mas_instance_id != ""
-      - mas_app_id is defined and mas_app_id != ""
-      - mas_workspace_id is defined and mas_workspace_id != ""
+      - mas_instance_id is defined and mas_instance_id is not none and mas_instance_id != ""
+      - mas_app_id is defined and mas_app_id is not none and mas_app_id != ""
+      - mas_workspace_id is defined and mas_workspace_id is not none and mas_workspace_id != ""
     fail_msg: "Missing one or more required properties"
 
 
@@ -26,56 +26,44 @@
 # volumes for Manage attachments/BIM configurations (Manage OOTB features)
 - name: Determine Storage Class for {{ mas_app_id }} application
   when:
+    - mas_appws_spec is not defined
     - mas_app_id in ['manage','health']
     - mas_app_settings_persistent_volumes_flag or mas_app_settings_server_bundles_size in ['jms','snojms']
   include_tasks: "tasks/determine-storage-classes.yml"
 
+# Monitor requires an RWX storage class to be explicitly set in the workspace spec.
+# The Monitor operator's built-in detection only knows Classic ROKS (ibm.io/ibmc-file)
+# and Ceph provisioners — it does not recognise vpc.file.csi.ibm.io (VPC file CSI).
+# We resolve the correct RWX class here so defaultspecs/monitor.yml can reference it.
+- name: Determine default storage classes for Monitor workspace
+  when:
+    - mas_appws_spec is not defined
+    - mas_app_id == 'monitor'
+  include_tasks: "{{ role_path }}/../../common_tasks/default_storage_classes.yml"
+
 # Pre-config specific application settings before workspace CR be deployed
 - name: "Run Manage specific pre-configuration"
-  when: mas_app_id is in ['manage'] # applications which have something to process before configuration
+  when:
+    - mas_appws_spec is not defined
+    - mas_app_id is in ['manage'] # applications which have something to process before configuration
   include_tasks: "tasks/{{ mas_app_id }}/pre-config/main.yml"
 
 # Resolve the WSL project ID that will be used by Predict
 - name: Lookup Watson Studio Project ID
-  when: mas_app_id is in ['predict']
+  when:
+    - mas_appws_spec is not defined
+    - mas_app_id is in ['predict']
   include_tasks: "tasks/determine-watson-studio-id.yml"
 
 
 # 4. Load default application workspace spec, if user does not provide one
 # -----------------------------------------------------------------------------
-# Only applicable for pipeline CLI - deploy CM in pipeline namespace
-- name: Lookup config map
-  when: mas_app_id in ['facilities'] and mas_ws_facilities_config_map_name != ''
-  k8s_info:
-    kind: ConfigMap
-    api_version: v1
-    namespace: "mas-{{ mas_instance_id }}-pipelines"
-    name: "{{ mas_ws_facilities_config_map_name }}"
-  register: facilitiesConfigResult
 
-- name: Setting new vars for Facilities
+- name: Run initialization tasks for {{ mas_app_id }} application
   when:
+    - mas_appws_spec is not defined
     - mas_app_id in ['facilities']
-    - facilitiesConfigResult is defined
-    - facilitiesConfigResult.resources is defined
-    - facilitiesConfigResult.resources | length > 0
-  set_fact:
-    mas_ws_facilities_storage_log_size: "{{ facilitiesConfigResult.resources[0].data.mas_ws_facilities_storage_log_size | int }}"
-    mas_ws_facilities_storage_userfiles_size: "{{ facilitiesConfigResult.resources[0].data.mas_ws_facilities_storage_userfiles_size  | int }}"
-    mas_ws_facilities_db_maxconnpoolsize: "{{ facilitiesConfigResult.resources[0].data.mas_ws_facilities_db_maxconnpoolsize | int }}"
-    mas_ws_facilities_dwfagents: "{{ facilitiesConfigResult.resources[0].data.mas_ws_facilities_dwfagents | from_yaml }}"
-
-# volumes for Facilities  configurations
-- name: Determine Storage Class for {{ mas_app_id }} application
-  when:
-    - mas_app_id in ['facilities']
-  include_tasks: "tasks/determine-storage-classes-facilities.yml"
-
-- name: Load default application workspace spec for facilities
-  when: mas_app_id == "facilities"
-  template:
-    src: "{{ role_path }}/vars/defaultspecs/facilities.yml.j2"
-    dest: "{{ role_path }}/vars/defaultspecs/facilities.yml"
+  include_tasks: "tasks/facilities/initialize.yml"
 
 - name: Load default application workspace spec
   when: mas_appws_spec is not defined or mas_appws_spec == ""
@@ -98,6 +86,7 @@
       - "Application namespace .................. {{ mas_app_namespace }}"
       - "JDBC Binding ........................... {{ mas_appws_bindings_jdbc | default('<undefined>', true) }}"
       - "Templated workspace CR ................. {{ lookup('template', 'templates/workspace.yml.j2') }}"
+      - "Skip Image Build ....................... {{ mas_app_settings_skip_image_build | default('<not set>', true) }}"
 
 
 # 6. Workspace configuration
