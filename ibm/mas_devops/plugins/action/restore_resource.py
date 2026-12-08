@@ -32,25 +32,27 @@ class AnsibleDisplayHandler(logging.Handler):
             self.handleError(record)
 
 
-# Configure logging to use both console and Ansible display
+# Configure logging to forward logs from the mas.devops library to the
+# Ansible display. The handler is deliberately attached to the library's
+# own logger and NOT the root logger: a root-level handler forwards every
+# log record in the process to the display system, and any tool that
+# bridges display output back into logging (ansible-lint does this) would
+# then enter an infinite feedback loop, re-logging each warning forever.
 def setup_logging():
-    """Setup logging to output to both console and Ansible display"""
+    """Forward log messages from the mas.devops library to Ansible display"""
     # Create formatter
     formatter = logging.Formatter('%(asctime)s %(name)-20s %(levelname)-8s %(message)s', datefmt='%Y-%m-%d %H:%M:%S')
 
-    # Setup root logger
-    root_logger = logging.getLogger()
-    root_logger.setLevel(logging.INFO)
+    # Setup the library logger (mas.devops.*)
+    logger = logging.getLogger("mas")
+    logger.setLevel(logging.INFO)
 
-    # Add Ansible display handler
-    ansible_handler = AnsibleDisplayHandler()
-    ansible_handler.setFormatter(formatter)
-    root_logger.addHandler(ansible_handler)
-
-    # Also add console handler for direct execution/debugging
-    console_handler = logging.StreamHandler()
-    console_handler.setFormatter(formatter)
-    root_logger.addHandler(console_handler)
+    # Add Ansible display handler (guard against duplicate handlers on
+    # repeated imports)
+    if not any(isinstance(handler, AnsibleDisplayHandler) for handler in logger.handlers):
+        ansible_handler = AnsibleDisplayHandler()
+        ansible_handler.setFormatter(formatter)
+        logger.addHandler(ansible_handler)
 
 
 # Initialize logging
