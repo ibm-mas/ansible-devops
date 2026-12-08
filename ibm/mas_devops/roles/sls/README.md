@@ -352,39 +352,47 @@ Controls whether SLS enforces client authentication via mutual TLS (mTLS).
 **Note**: Setting to `False` removes authentication requirements and should only be used in non-production environments. Production deployments should always enforce authentication.
 
 #### sls_reporting_sampling_period
-Control the sampling period
+
+The sampling period (in seconds) used by SLS when collecting license usage data for reporting.
 
 - **Optional**
 - Environment Variable: `SLS_REPORTING_SAMPLING_PERIOD`
-- Default: `900`
+- Default: None (not set)
 
 #### sls_reporting_report_generation_period
-Control the frequency of report generation.
+
+The interval (in seconds) at which SLS generates license usage reports.
 
 - **Optional**
 - Environment Variable: `SLS_REPORTING_REPORT_GENERATION_PERIOD`
-- Default: `3600`
+- Default: None (not set)
 
 #### sls_reporting_max_hourly_reports
-Control the number of hourly reports retained.
+
+The number of hourly reports retained by SLS.
 
 - **Optional**
 - Environment Variable: `SLS_REPORTING_MAX_HOURLY_REPORTS`
-- Default: `3600`
+- Default: None (not set)
 
 #### sls_reporting_max_daily_reports
-Control the number of daily reports retained.
+
+The number of daily reports retained by SLS.
 
 - **Optional**
 - Environment Variable: `SLS_REPORTING_MAX_DAILY_REPORTS`
-- Default: `3600`
+- Default: None (not set)
 
 #### sls_reporting_max_monthly_reports
-Control the number of monthly reports retained.
+
+The number of monthly reports retained by SLS.
 
 - **Optional**
 - Environment Variable: `SLS_REPORTING_MAX_MONTHLY_REPORTS`
-- Default: `3600`
+- Default: None (not set)
+
+!!! note
+    The `reporting` configuration is only added to the LicenseService custom resource when **all five** `sls_reporting_*` variables are set. When any of them is unset, the `reporting` section is omitted entirely and the SLS operator defaults are used. Set them all together, or none of them.
 
 #### sls_mongo_retrywrites
 Controls whether SLS uses MongoDB retryable writes feature.
