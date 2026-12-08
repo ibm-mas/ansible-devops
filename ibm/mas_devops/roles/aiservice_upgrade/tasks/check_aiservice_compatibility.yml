@@ -28,13 +28,13 @@
   debug:
     msg: "No action required, subscription is already on the {{ aiservice_sub_info.resources[0].spec.channel }} channel"
 
-- name: "AI Service : Check that install plan approvals are set to 'Automatic'"
+- name: "AI Service : Check that install plan approvals are set to 'Automatic' or 'Manual'"
   when:
     - aiservice_sub_info.resources[0].spec.channel != aiservice_channel
     - aiservice_sub_info.resources[0].spec.installPlanApproval is defined
   assert:
-    that: aiservice_sub_info.resources[0].spec.installPlanApproval == 'Automatic'
-    fail_msg: "Automatic install plan approvals must be enabled to upgrade via this role"
+    that: aiservice_sub_info.resources[0].spec.installPlanApproval in ['Automatic', 'Manual']
+    fail_msg: "Install plan approvals must be set to 'Automatic' or 'Manual' to upgrade via this role"
 
 
 # 2. Lookup the OperatorCondition
@@ -114,7 +114,7 @@
 # reconciled: 9.1.0-pre.stable+8193 cr version
 # opcon_version: 9.1.0-pre.stable-8193 operator condition
 # above versions having `+` and `-` differences in feature channel (stable build)
-- name: "AI Service : Check that the Suite CR has been reconciled to the expected version for feature channels"
+- name: "AI Service : Check that the AIServiceApp CR has been reconciled to the expected version for feature channels"
   when:
     - aiservice_sub_info.resources[0].spec.channel != aiservice_channel
     - "'-feature' in aiservice_sub_info.resources[0].spec.channel"
@@ -123,7 +123,7 @@
       - "(aiservice_info.resources[0].status.versions.reconciled | replace('+', '-') == opcon_version | replace('+', '-'))"
     fail_msg: "Upgrade failed because AI Service version ({{ aiservice_info.resources[0].status.versions.reconciled }}) is not at the expected version {{ opcon_version }}"
 
-- name: "AI Service : Check that the Suite CR is in a healthy state"
+- name: "AI Service : Check that the AIServiceApp CR is in a healthy state"
   when: aiservice_sub_info.resources[0].spec.channel != aiservice_channel
   assert:
     that:

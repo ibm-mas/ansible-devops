@@ -44,7 +44,7 @@
     subnet_id_list: []
 
 - name: "Fetch availability Zones in VPC Region"
-  shell: aws ec2 describe-availability-zones
+  shell: aws ec2 describe-availability-zones --output json
   register: az_info
 
 - name: "Set Fact for availability zones"
@@ -92,7 +92,7 @@
     that:
       - aws_msk_secret_result is defined and aws_msk_secret_result != None and aws_msk_secret_result != ''
       - aws_msk_secret_result.stdout | length > 0
-      - aws_msk_secret_result.stdout | from_json | json_query('ARN')
+      - aws_msk_secret_result.stdout | from_json | json_query('ARN') | length > 0
 
 - name: "Set Fact, MSK Secret arn"
   set_fact:
@@ -142,9 +142,9 @@
   assert:
     that:
       - msk_config_result is defined and msk_config_result != None and msk_config_result != ''
-      - msk_config_result.stdout | from_json | json_query('Arn')
-      - msk_config_result.stdout | from_json | json_query('Revision')
-      - msk_config_result.stdout | from_json | json_query('State')
+      - msk_config_result.stdout | from_json | json_query('Arn') | length > 0
+      - msk_config_result.stdout | from_json | json_query('Revision') is not none
+      - msk_config_result.stdout | from_json | json_query('State') | length > 0
       - (msk_config_result.stdout | from_json | json_query('State') ) == 'ACTIVE'
 
 - name: "Debug msk_config"
@@ -205,8 +205,8 @@
   assert:
     that:
       - msk_config_result is defined and msk_config_result != None and msk_config_result != ''
-      - msk_config_result.stdout | from_json | json_query('ClusterInfo.ClusterArn')
-      - msk_config_result.stdout | from_json | json_query('ClusterInfo.State')
+      - msk_config_result.stdout | from_json | json_query('ClusterInfo.ClusterArn') | length > 0
+      - msk_config_result.stdout | from_json | json_query('ClusterInfo.State') | length > 0
 
 - name: "Get MSK Cluster Arn"
   set_fact:
@@ -228,11 +228,28 @@
 
 # 9. Associate SCRAM Secret
 # -----------------------------------------------------------------------------
-- name: "Associate Scram Secret"
+- name: "Associate Scram Secret with retry for timing issues"
   shell: |
     aws kafka batch-associate-scram-secret --cluster-arn {{ msk_cluster_arn }} \
     --secret-arn-list {{ secret_arn }} --output json
   register: describe_msk_associate_secret_lookup_output
+  retries: 10
+  delay: 30
+  until: >
+    describe_msk_associate_secret_lookup_output.rc == 0 and
+    (describe_msk_associate_secret_lookup_output.stdout | from_json | json_query('UnprocessedScramSecrets') | default([]) | length == 0)
+
+- name: "Debug secret association result"
+  debug:
+    msg:
+      - "Secret association result .............. {{ describe_msk_associate_secret_lookup_output.stdout | from_json }}"
+
+- name: "Fail if secret association has unprocessed secrets"
+  assert:
+    that:
+      - describe_msk_associate_secret_lookup_output.stdout | from_json | json_query('UnprocessedScramSecrets') | default([]) | length == 0
+    fail_msg: "Failed to associate SCRAM secret after retries. Unprocessed secrets: {{ describe_msk_associate_secret_lookup_output.stdout | from_json | json_query('UnprocessedScramSecrets') }}"
+    success_msg: "SCRAM secret successfully associated with MSK cluster"
 
 # 10. Fetch bootstrap brokers endpoints
 # -----------------------------------------------------------------------------
