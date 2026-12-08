@@ -213,7 +213,7 @@ Add your IP address to the Atlas API Access List before running this role:
 | [`atlas_aws_secret_name`](#atlas_aws_secret_name) | Conditional | None |
 | [`atlas_backup_s3_bucket`](#atlas_backup_s3_bucket) | Conditional | None |
 | [`atlas_backup_s3_region`](#atlas_backup_s3_region) | Conditional | None |
-| [`atlas_backup_retention_days`](#atlas_backup_retention_days) | No | `30` |
+| [`atlas_backup_retention_days`](#atlas_backup_retention_days) | No | `60` |
 | [`atlas_api_timeout`](#atlas_api_timeout) | No | `120` |
 | [`atlas_mongodb_host`](#atlas_mongodb_host) | Conditional | None |
 | [`atlas_mongodb_username`](#atlas_mongodb_username) | Conditional | None |
@@ -1571,7 +1571,7 @@ Retention period in days for the on-demand Atlas snapshot (e.g. `7`, `30`).
 
 - **Optional**
 - Environment Variable: `ATLAS_BACKUP_RETENTION_DAYS`
-- Default: `30`
+- Default: `60`
 
 Controls how many days the on-demand snapshot is retained in MongoDB Atlas before it automatically expires.
 
@@ -2103,7 +2103,9 @@ Deploy a new MongoDB instance using configuration from a backup and restore data
     mas_instance_id: "inst1"
     atlas_aws_secret_name: "dev/atlas/credentials"
     atlas_aws_region: "us-east-1"
-    atlas_backup_retention_days: 30
+    atlas_backup_s3_bucket: "backup-bucket-name"
+    atlas_backup_s3_region: "us-east-1"
+    atlas_backup_retention_days: 60
   roles:
     - ibm.mas_devops.mongodb
 ```
@@ -2121,6 +2123,8 @@ Deploy a new MongoDB instance using configuration from a backup and restore data
     mas_instance_id: "inst1"
     atlas_aws_secret_name: "dev/atlas/credentials"
     atlas_aws_region: "us-east-1"
+    atlas_backup_s3_bucket: "backup-bucket-name"
+    atlas_backup_s3_region: "us-east-1"
   roles:
     - ibm.mas_devops.mongodb
 ```
