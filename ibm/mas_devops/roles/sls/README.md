@@ -22,6 +22,11 @@ The role assumes that you have already installed the Certificate Manager in the 
 | [`sls_entitlement_key`](#sls_entitlement_key) | No | `ibm_entitlement_key` |
 | [`sls_domain`](#sls_domain) | No | None |
 | [`sls_auth_enforce`](#sls_auth_enforce) | No | `True` |
+| [`sls_reporting_sampling_period`](#sls_reporting_sampling_period) | No | None |
+| [`sls_reporting_report_generation_period`](#sls_reporting_report_generation_period) | No | None |
+| [`sls_reporting_max_hourly_reports`](#sls_reporting_max_hourly_reports) | No | None |
+| [`sls_reporting_max_daily_reports`](#sls_reporting_max_daily_reports) | No | None |
+| [`sls_reporting_max_monthly_reports`](#sls_reporting_max_monthly_reports) | No | None |
 | [`sls_mongo_retrywrites`](#sls_mongo_retrywrites) | No | `true` |
 | [`sls_compliance_enforce`](#sls_compliance_enforce) | No | `True` |
 | [`sls_registration_open`](#sls_registration_open) | No | `True` |
