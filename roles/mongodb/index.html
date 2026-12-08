@@ -1519,6 +1519,36 @@ aws secretsmanager put-secret-value \
 <td><code>[]</code></td>
 </tr>
 <tr>
+<td><a href="#catalog_build_id"><code>catalog_build_id</code></a></td>
+<td>Conditional</td>
+<td>None</td>
+</tr>
+<tr>
+<td><a href="#atlas_aws_secret_name"><code>atlas_aws_secret_name</code></a></td>
+<td>Conditional</td>
+<td>None</td>
+</tr>
+<tr>
+<td><a href="#atlas_backup_s3_bucket"><code>atlas_backup_s3_bucket</code></a></td>
+<td>Conditional</td>
+<td>None</td>
+</tr>
+<tr>
+<td><a href="#atlas_backup_s3_region"><code>atlas_backup_s3_region</code></a></td>
+<td>Conditional</td>
+<td>None</td>
+</tr>
+<tr>
+<td><a href="#atlas_backup_retention_days"><code>atlas_backup_retention_days</code></a></td>
+<td>No</td>
+<td><code>60</code></td>
+</tr>
+<tr>
+<td><a href="#atlas_api_timeout"><code>atlas_api_timeout</code></a></td>
+<td>No</td>
+<td><code>120</code></td>
+</tr>
+<tr>
 <td><a href="#atlas_mongodb_host"><code>atlas_mongodb_host</code></a></td>
 <td>Conditional</td>
 <td>None</td>
@@ -1587,7 +1617,7 @@ aws secretsmanager put-secret-value \
 <li><strong>community</strong>: <code>install</code>, <code>uninstall</code>, <code>backup</code>, <code>backup-database</code>, <code>restore</code>, <code>restore-database</code></li>
 <li><strong>aws</strong>: <code>install</code>, <code>uninstall</code>, <code>docdb_secret_rotate</code>, <code>destroy-data</code></li>
 <li><strong>ibm</strong>: <code>install</code>, <code>uninstall</code>, <code>backup</code>, <code>restore</code>, <code>create-mongo-service-credentials</code></li>
-<li><strong>atlas</strong>: <code>install</code>, <code>uninstall</code>, <code>restore</code>, <code>restore-database</code></li>
+<li><strong>atlas</strong>: <code>install</code>, <code>uninstall</code>, <code>backup</code>, <code>restore</code>, <code>restore-database</code></li>
 </ul>
 <p>Use <code>install</code> for initial deployment or updates, <code>uninstall</code> to remove the instance, <code>backup</code>/<code>restore</code> for backup operations (see <a href="#backup-and-restore-operations">Backup and Restore Operations</a>), <code>docdb_secret_rotate</code> to rotate DocumentDB credentials (aws only), and <code>create-mongo-service-credentials</code> to generate service credentials (ibm only).</p>
 <div class="admonition warning">
@@ -2685,7 +2715,7 @@ aws secretsmanager put-secret-value \
 <h4 id="atlas_aws_region">atlas_aws_region<a class="headerlink" href="#atlas_aws_region" title="Permanent link">¤</a></h4>
 <p>AWS region for the PrivateLink configuration, the Atlas credentials secret lookup, and the S3 audit export bucket — for example <code>US_EAST_1</code> or <code>us-east-1</code>.</p>
 <ul>
-<li><strong>Optional</strong> when <code>mongodb_provider=atlas</code> and configuring PrivateLink</li>
+<li><strong>Optional</strong> when <code>mongodb_provider=atlas</code> and configuring PrivateLink; <strong>required</strong> when <a href="#atlas_aws_secret_name"><code>atlas_aws_secret_name</code></a> is used</li>
 <li>Environment Variable: <code>ATLAS_AWS_REGION</code></li>
 <li>Default: None</li>
 </ul>
@@ -2706,8 +2736,65 @@ aws secretsmanager put-secret-value \
 <li>Default: <code>[]</code></li>
 </ul>
 <p>Required when PrivateLink is enabled; allows the ROSA cluster to reach the private endpoint.</p>
-<h3 id="atlas-restore-data-migration">Atlas Restore (Data Migration)<a class="headerlink" href="#atlas-restore-data-migration" title="Permanent link">¤</a></h3>
-<p>MongoDB Atlas provides a fully managed backup service with automated backups, point-in-time recovery, and easy restore capabilities through the Atlas console and API — <strong>for normal backup and restore operations, use the Atlas managed backup service</strong> (enabled by default with <a href="#atlas_backup_enabled"><code>atlas_backup_enabled</code></a>). The manual restore functionality documented here is intended for <strong>data migration from AWS DocumentDB scenarios only</strong>.</p>
+<h3 id="atlas-on-demand-backup-and-collection-level-restore">Atlas On-Demand Backup and Collection-Level Restore<a class="headerlink" href="#atlas-on-demand-backup-and-collection-level-restore" title="Permanent link">¤</a></h3>
+<p>The Atlas provider supports on-demand cloud backup snapshots and collection-level database restore for MAS instances.</p>
+<ul>
+<li><strong>Backup</strong> (<code>mongodb_action: backup</code>): triggers an on-demand snapshot in Atlas, polls until completion, and writes the snapshot metadata (snapshot ID, timestamps, MAS instance ID, cluster info) to an S3 bucket at <code>releases/&lt;catalog_build_id&gt;/mongo/mongo-backup.txt</code>.</li>
+<li><strong>Restore</strong> (<code>mongodb_action: restore-database</code> or <code>restore</code>): reads the backup metadata from S3 using <a href="#catalog_build_id"><code>catalog_build_id</code></a>, discovers all databases present in the snapshot via the Atlas API, filters databases belonging to the target <a href="#mas_instance_id"><code>mas_instance_id</code></a> (matching <code>mas_&lt;instance&gt;_&lt;app&gt;</code> or <code>mas-&lt;instance&gt;-&lt;app&gt;</code>), and triggers an in-place collection-level restore (<code>OVERWRITE_EXISTING</code>).</li>
+</ul>
+<h4 id="catalog_build_id">catalog_build_id<a class="headerlink" href="#catalog_build_id" title="Permanent link">¤</a></h4>
+<p>Unique build or pipeline execution ID used to identify the backup metadata file in S3 (e.g. <code>build-12345</code>, <code>fvt-smoke-test-1</code>).</p>
+<ul>
+<li><strong>Required</strong> when <code>mongodb_provider=atlas</code> and <code>mongodb_action=backup|restore|restore-database</code></li>
+<li>Environment Variable: <code>CATALOG_BUILD_ID</code></li>
+<li>Default: None</li>
+</ul>
+<p>Identifies the build/test run and defines the S3 object path (<code>releases/{{ catalog_build_id }}/mongo/mongo-backup.txt</code>). During backup, snapshot metadata is uploaded to S3 under this ID; during restore, the metadata is retrieved from S3 using this ID. Must be a non-empty string.</p>
+<h4 id="atlas_aws_secret_name">atlas_aws_secret_name<a class="headerlink" href="#atlas_aws_secret_name" title="Permanent link">¤</a></h4>
+<p>Name of the AWS Secrets Manager secret containing the Atlas API credentials (e.g. <code>atlas-api-key</code>, <code>dev/atlas/credentials</code>) — must not start with <code>/</code>.</p>
+<ul>
+<li><strong>Required</strong> when <code>mongodb_provider=atlas</code> and <code>mongodb_action=backup|restore|restore-database</code> (unless <code>atlas_public_key</code> and <code>atlas_private_key</code> are provided directly)</li>
+<li>Environment Variable: <code>ATLAS_AWS_SECRET_NAME</code></li>
+<li>Default: None</li>
+</ul>
+<p>The role looks up the secret using the <code>amazon.aws.aws_secret</code> plugin to extract <code>mongodb_atlas_api_pub_key</code> and <code>mongodb_atlas_api_pri_key</code>. Used together with <a href="#atlas_aws_region"><code>atlas_aws_region</code></a>.</p>
+<h4 id="atlas_backup_s3_bucket">atlas_backup_s3_bucket<a class="headerlink" href="#atlas_backup_s3_bucket" title="Permanent link">¤</a></h4>
+<p>AWS S3 bucket name used to store and retrieve the Atlas backup metadata (e.g. <code>massaas-cos-saas-stable-as-s-dev-fra-backup</code>, <code>mref-backflow-test-bucket</code>).</p>
+<ul>
+<li><strong>Required</strong> when <code>mongodb_provider=atlas</code> and <code>mongodb_action=backup|restore|restore-database</code></li>
+<li>Environment Variable: <code>ATLAS_BACKUP_S3_BUCKET</code></li>
+<li>Default: None</li>
+</ul>
+<p>Target bucket for uploading (backup) and downloading (restore) the <code>mongo-backup.txt</code> metadata file.</p>
+<h4 id="atlas_backup_s3_region">atlas_backup_s3_region<a class="headerlink" href="#atlas_backup_s3_region" title="Permanent link">¤</a></h4>
+<p>AWS region where the backup S3 bucket is hosted (e.g. <code>us-east-1</code>, <code>eu-central-1</code>).</p>
+<ul>
+<li><strong>Required</strong> when <code>mongodb_provider=atlas</code> and <code>mongodb_action=backup|restore|restore-database</code></li>
+<li>Environment Variable: <code>ATLAS_BACKUP_S3_REGION</code></li>
+<li>Default: None</li>
+</ul>
+<p>Specifies the AWS region of the bucket named in <a href="#atlas_backup_s3_bucket"><code>atlas_backup_s3_bucket</code></a>.</p>
+<h4 id="atlas_backup_retention_days">atlas_backup_retention_days<a class="headerlink" href="#atlas_backup_retention_days" title="Permanent link">¤</a></h4>
+<p>Retention period in days for the on-demand Atlas snapshot (e.g. <code>7</code>, <code>30</code>).</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>ATLAS_BACKUP_RETENTION_DAYS</code></li>
+<li>Default: <code>60</code></li>
+</ul>
+<p>Controls how many days the on-demand snapshot is retained in MongoDB Atlas before it automatically expires.</p>
+<h4 id="atlas_api_timeout">atlas_api_timeout<a class="headerlink" href="#atlas_api_timeout" title="Permanent link">¤</a></h4>
+<p>Timeout in seconds for Atlas API HTTP requests (e.g. <code>120</code>, <code>300</code>).</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>ATLAS_API_TIMEOUT</code></li>
+<li>Default: <code>120</code></li>
+</ul>
+<p>Sets the timeout for HTTP calls made to the Atlas v2 API endpoints.</p>
+<h3 id="deprecated-legacy-mongodump-restore-functionality-not-in-active-use">[Deprecated] Legacy Mongodump Restore Functionality (Not in Active Use)<a class="headerlink" href="#deprecated-legacy-mongodump-restore-functionality-not-in-active-use" title="Permanent link">¤</a></h3>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>This manual <code>mongodump</code> / <code>mongorestore</code> approach (<code>mongodump_restore-database.yml</code>) is <strong>deprecated and no longer in active use</strong> for MAS backup and restore workflows. The code remains in the repository for historical data migration purposes only. For all standard MAS operations, use the <strong>Atlas On-Demand Backup and Collection-Level Restore</strong> documented above.</p>
+</div>
 <h4 id="atlas_mongodb_host">atlas_mongodb_host<a class="headerlink" href="#atlas_mongodb_host" title="Permanent link">¤</a></h4>
 <p>MongoDB Atlas cluster hostname for the restore connection (e.g. <code>cluster0.abc123.mongodb.net</code>).</p>
 <ul>
@@ -3197,7 +3284,46 @@ aws secretsmanager put-secret-value \
   roles:
     - ibm.mas_devops.mongodb
 </code></pre>
+<h3 id="backup-mongodb-atlas">Backup (MongoDB Atlas)<a class="headerlink" href="#backup-mongodb-atlas" title="Permanent link">¤</a></h3>
+<pre><code class="language-yaml">- hosts: localhost
+  any_errors_fatal: true
+  vars:
+    mongodb_provider: atlas
+    mongodb_action: backup
+    atlas_project_id: "XXXXXXXXXXX"
+    atlas_cluster_name: "mas-dev-cluster"
+    catalog_build_id: "build-12345"
+    mas_instance_id: "inst1"
+    atlas_aws_secret_name: "dev/atlas/credentials"
+    atlas_aws_region: "us-east-1"
+    atlas_backup_s3_bucket: "backup-bucket-name"
+    atlas_backup_s3_region: "us-east-1"
+    atlas_backup_retention_days: 60
+  roles:
+    - ibm.mas_devops.mongodb
+</code></pre>
 <h3 id="restore-mongodb-atlas">Restore (MongoDB Atlas)<a class="headerlink" href="#restore-mongodb-atlas" title="Permanent link">¤</a></h3>
+<pre><code class="language-yaml">- hosts: localhost
+  any_errors_fatal: true
+  vars:
+    mongodb_provider: atlas
+    mongodb_action: restore-database
+    atlas_project_id: "XXXXXXXXX"
+    atlas_cluster_name: "mas-dev-cluster"
+    catalog_build_id: "build-12345"
+    mas_instance_id: "inst1"
+    atlas_aws_secret_name: "dev/atlas/credentials"
+    atlas_aws_region: "us-east-1"
+    atlas_backup_s3_bucket: "backup-bucket-name"
+    atlas_backup_s3_region: "us-east-1"
+  roles:
+    - ibm.mas_devops.mongodb
+</code></pre>
+<h3 id="legacy-deprecated-mongodump-restore-for-data-migration-mongodb-atlas">[Legacy / Deprecated] Mongodump Restore for Data Migration (MongoDB Atlas)<a class="headerlink" href="#legacy-deprecated-mongodump-restore-for-data-migration-mongodb-atlas" title="Permanent link">¤</a></h3>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>This playbook is for legacy data migration scenarios only and is not used for standard MAS backup/restore.</p>
+</div>
 <pre><code class="language-yaml">- hosts: localhost
   any_errors_fatal: true
   vars:
@@ -3546,8 +3672,13 @@ ansible-playbook ibm.mas_devops.run_role
                         </a>
                       </li>
                       <li class="md-toc__item">
-                        <a href="#atlas-restore-data-migration" class="md-toc__link" data-md-level="2">
-                          Atlas Restore (Data Migration)
+                        <a href="#atlas-on-demand-backup-and-collection-level-restore" class="md-toc__link" data-md-level="2">
+                          Atlas On-Demand Backup and Collection-Level Restore
+                        </a>
+                      </li>
+                      <li class="md-toc__item">
+                        <a href="#deprecated-legacy-mongodump-restore-functionality-not-in-active-use" class="md-toc__link" data-md-level="2">
+                          [Deprecated] Legacy Mongodump Restore Functionality (Not in Active Use)
                         </a>
                       </li>
                   </ul>
@@ -3665,8 +3796,18 @@ ansible-playbook ibm.mas_devops.run_role
                         </a>
                       </li>
                       <li class="md-toc__item">
+                        <a href="#backup-mongodb-atlas" class="md-toc__link" data-md-level="2">
+                          Backup (MongoDB Atlas)
+                        </a>
+                      </li>
+                      <li class="md-toc__item">
                         <a href="#restore-mongodb-atlas" class="md-toc__link" data-md-level="2">
                           Restore (MongoDB Atlas)
+                        </a>
+                      </li>
+                      <li class="md-toc__item">
+                        <a href="#legacy-deprecated-mongodump-restore-for-data-migration-mongodb-atlas" class="md-toc__link" data-md-level="2">
+                          [Legacy / Deprecated] Mongodump Restore for Data Migration (MongoDB Atlas)
                         </a>
                       </li>
                       <li class="md-toc__item">
