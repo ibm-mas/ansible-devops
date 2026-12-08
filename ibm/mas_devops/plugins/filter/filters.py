@@ -61,7 +61,7 @@ def appws_components(components):
           required: True
   """
   if components is None or components == '' or components == '{}':
-    return None
+    return {}
   else:
     # Take base=latest,health=latest and make {'base': {'version': 'latest'},'health': {'version': 'latest'}}
     split_components = components.strip().split(',')
