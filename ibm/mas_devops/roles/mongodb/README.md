@@ -2097,7 +2097,7 @@ Deploy a new MongoDB instance using configuration from a backup and restore data
   vars:
     mongodb_provider: atlas
     mongodb_action: backup
-    atlas_project_id: "507f1f77bcf86cd799439011"
+    atlas_project_id: "XXXXXXXXXXX"
     atlas_cluster_name: "mas-dev-cluster"
     catalog_build_id: "build-12345"
     mas_instance_id: "inst1"
@@ -2115,7 +2115,7 @@ Deploy a new MongoDB instance using configuration from a backup and restore data
   vars:
     mongodb_provider: atlas
     mongodb_action: restore-database
-    atlas_project_id: "507f1f77bcf86cd799439011"
+    atlas_project_id: "XXXXXXXXX"
     atlas_cluster_name: "mas-dev-cluster"
     catalog_build_id: "build-12345"
     mas_instance_id: "inst1"
