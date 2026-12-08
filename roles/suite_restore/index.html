@@ -836,6 +836,11 @@ resources in other namespace when provided the backup archive generated from
 <td><code>NO_OVERRIDE</code></td>
 </tr>
 <tr>
+<td><a href="#mas_appcfg_storage_class"><code>mas_appcfg_storage_class</code></a></td>
+<td>No</td>
+<td><code>NO_OVERRIDE</code></td>
+</tr>
+<tr>
 <td><a href="#include_sls_from_backup"><code>include_sls_from_backup</code></a></td>
 <td>No</td>
 <td><code>true</code></td>
@@ -899,6 +904,15 @@ resources in other namespace when provided the backup archive generated from
 <li>Default: <code>NO_OVERRIDE</code> (uses value from backup)</li>
 </ul>
 <p>Use to change the domain when restoring to a different cluster; when not provided, the domain from the backup is used.</p>
+<h3 id="storage-class-override">Storage Class Override<a class="headerlink" href="#storage-class-override" title="Permanent link">¤</a></h3>
+<h4 id="mas_appcfg_storage_class">mas_appcfg_storage_class<a class="headerlink" href="#mas_appcfg_storage_class" title="Permanent link">¤</a></h4>
+<p>The storage class to set on the AppCfg persistent volume (<code>spec.config.persistentVolume.storageClassName</code>) — for example <code>ocs-storagecluster-cephfs</code>.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>MAS_APPCFG_STORAGE_CLASS</code></li>
+<li>Default: <code>NO_OVERRIDE</code> (uses value from backup)</li>
+</ul>
+<p>Use when restoring to a different cluster that does not provide the storage class recorded in the backup; otherwise the AppCfg PVC is recreated with the source cluster's storage class. The AppCfg volume is normally a ReadWriteMany (RWX) volume, so provide an RWX-capable storage class. Only applies when the backup contains an AppCfg resource (MAS 9.1 and later).</p>
 <h3 id="sls-configuration">SLS Configuration<a class="headerlink" href="#sls-configuration" title="Permanent link">¤</a></h3>
 <h4 id="include_sls_from_backup">include_sls_from_backup<a class="headerlink" href="#include_sls_from_backup" title="Permanent link">¤</a></h4>
 <p>Controls whether to restore the Suite SLS (Suite License Service) configuration from the backup archive.</p>
@@ -968,7 +982,7 @@ resources in other namespace when provided the backup archive generated from
 <li><strong>MAS Configuration Resources</strong>: Restores all config.mas.ibm.com resources with optional overrides:</li>
 <li>BasCfg (if <code>include_dro_from_backup</code> is true, with optional <code>bas_url</code> override)</li>
 <li>SlsCfg (if <code>include_sls_from_backup</code> is true, with optional <code>sls_url</code> override)</li>
-<li>AppCfg, IDPCfg, JdbcCfg, KafkaCfg, MongoCfg, ObjectStorageCfg, etc.</li>
+<li>AppCfg (with optional <code>mas_appcfg_storage_class</code> override), IDPCfg, JdbcCfg, KafkaCfg, MongoCfg, ObjectStorageCfg, etc.</li>
 <li><strong>MAS Internal Resources</strong>: Restores CoreIDP resources</li>
 <li><strong>Suite Restoration</strong>: Restores the Suite CR with optional <code>mas_domain</code> override</li>
 <li><strong>Suite Wait</strong>: Waits for Suite to be ready (up to 60 minutes)</li>
@@ -981,6 +995,11 @@ resources in other namespace when provided the backup archive generated from
 <ul>
 <li>Use <code>mas_domain</code> to change the domain when restoring to a different cluster</li>
 <li>Default: Uses the domain from the backup</li>
+</ul>
+<p><strong>Storage Class Override:</strong></p>
+<ul>
+<li>Use <code>mas_appcfg_storage_class</code> to change the storage class of the AppCfg persistent volume when restoring to a cluster with different storage classes</li>
+<li>Default: Uses the storage class from the backup</li>
 </ul>
 <p><strong>SLS Configuration:</strong></p>
 <ul>
@@ -1008,6 +1027,7 @@ resources in other namespace when provided the backup archive generated from
 <li>Restoring with new SLS service (set <code>include_sls_from_backup=false</code>)</li>
 <li>Restoring with new DRO service (set <code>include_dro_from_backup=false</code>)</li>
 <li>Restoring to cluster with different domain (use <code>mas_domain</code> override)</li>
+<li>Restoring to cluster with different storage classes (use <code>mas_appcfg_storage_class</code> override)</li>
 </ul>
 <h3 id="important-considerations">Important Considerations<a class="headerlink" href="#important-considerations" title="Permanent link">¤</a></h3>
 <p><strong>Prerequisites:</strong></p>
@@ -1155,6 +1175,11 @@ resources in other namespace when provided the backup archive generated from
                       <li class="md-toc__item">
                         <a href="#domain-override" class="md-toc__link" data-md-level="2">
                           Domain Override
+                        </a>
+                      </li>
+                      <li class="md-toc__item">
+                        <a href="#storage-class-override" class="md-toc__link" data-md-level="2">
+                          Storage Class Override
                         </a>
                       </li>
                       <li class="md-toc__item">
