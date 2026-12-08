@@ -30,32 +30,6 @@
 - name: Detect Certificate Manager installation
   include_tasks: "{{ role_path }}/../../common_tasks/detect_cert_manager.yml"
 
-# # Verify only one db2ucluster instance file is present in backup archive
-# # -----------------------------------------------------------------------------
-# - name: Get files from {{ db2_resources_path }}/db2uclusters directory
-#   set_fact:
-#     instance_files: "{{ lookup('fileglob', '{{ db2_resources_path }}/db2uclusters/*', wantlist=True) }}"
-
-# - name: Assert exactly one Db2uCluster CR exists
-#   assert:
-#     that:
-#       - instance_files | length == 1
-#     fail_msg: "Db2uCluster Directory must contain exactly one file"
-
-# - name: Set fact db2ucluster cr
-#   set_fact:
-#     db2ucluster_cr_cfg: "{{ lookup('file', '{{ instance_files[0] }}') | from_yaml }}"
-
-# # Get Db2u details from backup CR
-# # -----------------------------------------------------------------------------
-# - name: Set fact db2u namespace and instance name from backup CR
-#   set_fact:
-#     db2_namespace: "{{ db2ucluster_cr_cfg.metadata.namespace }}"
-#     db2_instance_name: "{{ db2ucluster_cr_cfg.metadata.name }}"
-#     db2_version: "{{ db2ucluster_cr_cfg.spec.version }}"
-#     db2_dbname: "{{ db2ucluster_cr_cfg.spec.environment.database.name }}"
-#     db2_type: "{{ db2ucluster_cr_cfg.spec.environment.dbType }}"
-
 # Detect CR type and load configuration
 # -----------------------------------------------------------------------------
 - name: "Detect Db2 CR type from backup"
@@ -216,7 +190,7 @@
       - "{{ db2_cr_type }}"
     override_values:
       "{{ db2_cr_type }}":
-        - spec.environment.databases[0].ssl.secretName: "db2u-certificate-{{ db2_instance_name | lower }}"
+        - spec.environment.ssl.secretName: "db2u-certificate-{{ db2_instance_name | lower }}"
         - spec.environment.instance.password: "{{ _db2_instance_password }}"
         - spec.environment.ldap.password: "{{ _db2_ldappassword }}"
         - spec.environment.ldap.blueAdminPassword: "{{ _db2_ldapblueadmin_password }}"
