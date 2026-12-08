@@ -1,0 +1,40 @@
+---
+# Determine which version of the kafka.strimzi.io API the installed operator serves.
+#
+# Older Strimzi/AMQ Streams operators (the ones that still support ZooKeeper and are
+# needed to run the ZooKeeper -> KRaft migration) only serve v1beta2, while newer
+# operators serve v1. All Kafka, KafkaNodePool and KafkaUser calls in this role use
+# the kafka_api_version fact set here rather than a hardcoded version.
+#
+# Sets: kafka_api_version (v1 or v1beta2)
+
+# 1. Lookup the Kafka CRD
+# -----------------------------------------------------------------------------
+- name: "detect-kafka-api-version : Lookup the Kafka CRD"
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: kafkas.kafka.strimzi.io
+  register: _kafka_crd_lookup
+  no_log: true # The CRD is huge
+
+# 2. Work out which versions are served
+# -----------------------------------------------------------------------------
+- name: "detect-kafka-api-version : Determine served API versions"
+  set_fact:
+    _kafka_crd_found: "{{ _kafka_crd_lookup.resources | default([]) | length > 0 }}"
+    _kafka_served_versions: "{{ (_kafka_crd_lookup.resources[0].spec.versions | selectattr('served') | map(attribute='name') | list) if (_kafka_crd_lookup.resources | default([]) | length > 0) else [] }}"
+
+# Prefer v1 when it is served, otherwise fall back to v1beta2. When the CRD does not
+# exist yet (the operator has not been installed) we default to v1, and the install
+# flow runs this task again once the CRD is available.
+- name: "detect-kafka-api-version : Set kafka_api_version"
+  set_fact:
+    kafka_api_version: "{{ 'v1' if (not _kafka_crd_found | bool or 'v1' in _kafka_served_versions) else 'v1beta2' }}"
+
+- name: "detect-kafka-api-version : Debug"
+  debug:
+    msg:
+      - "Kafka CRD found ........................ {{ _kafka_crd_found }}"
+      - "Served kafka.strimzi.io versions ....... {{ _kafka_served_versions }}"
+      - "Kafka API version in use ............... {{ kafka_api_version }}"
