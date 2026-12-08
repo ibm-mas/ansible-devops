@@ -104,6 +104,10 @@
   vars:
     crd_name: kafkanodepools.kafka.strimzi.io
 
+# The operator may have just been installed or upgraded, so work out which
+# kafka.strimzi.io API version it serves now that the CRDs exist
+- include_tasks: tasks/provider/redhat/detect-kafka-api-version.yml
+
 # 8. Lookup Kafka supported versions based upon the Kafka provider operator version
 # -----------------------------------------------------------------------------
 - name: "Lookup Kafka supported versions based upon the Kafka provider operator version"
@@ -131,7 +135,7 @@
 # -----------------------------------------------------------------------------
 - name: "Check if Kafka cluster already exists"
   kubernetes.core.k8s_info:
-    api_version: kafka.strimzi.io/v1
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
     kind: Kafka
     namespace: "{{ kafka_namespace }}"
     name: "{{ kafka_cluster_name }}"
@@ -229,7 +233,7 @@
 # the expected fields are set as well
 - name: "Wait for Kafka Resource to be ready (60s delay)"
   kubernetes.core.k8s_info:
-    api_version: kafka.strimzi.io/v1
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
     kind: Kafka
     name: "{{ kafka_cluster_name }}"
     namespace: "{{ kafka_namespace }}"

@@ -3,11 +3,16 @@
 # -------------------------------------------------------------------
 - include_tasks: tasks/provider/redhat/check-kafka-exists.yml
 
+# Work out which kafka.strimzi.io API version the installed operator serves
+# (defaults to v1 if the operator is not installed yet)
+# -------------------------------------------------------------------
+- include_tasks: tasks/provider/redhat/detect-kafka-api-version.yml
+
 # Check if Kafka cluster already exists in the target namespace
 # -------------------------------------------------------------------
 - name: "Check if Kafka cluster already exists"
   kubernetes.core.k8s_info:
-    api_version: kafka.strimzi.io/v1
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
     kind: Kafka
     namespace: "{{ kafka_namespace }}"
     name: "{{ kafka_cluster_name }}"
