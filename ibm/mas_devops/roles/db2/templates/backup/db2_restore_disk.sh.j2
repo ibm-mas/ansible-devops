@@ -21,14 +21,9 @@ else
 	. $instance_home/sqllib/db2profile
 fi
 
-# Select the GSKit key management tool based on the Db2 version.
-# From Db2 12.1.5, gsk8capicmd_64 is renamed gsk9certutil_64.
-DB2_VERSION=$(db2level | grep -o 'DB2 v[0-9][0-9.]*' | head -1 | sed 's/DB2 v//')
-if [ -n "$DB2_VERSION" ] && [ "$(printf '%s\n' "12.1.5" "$DB2_VERSION" | sort -V | head -1)" = "12.1.5" ]; then
-    GSK_TOOLS="gsk9certutil_64 gsk8capicmd_64"   # 12.1.5+: new name first
-else
-    GSK_TOOLS="gsk8capicmd_64 gsk9certutil_64"   # older: old name first
-fi
+# Select the GSKit key management tool.
+# From Db2 12.1.5, gsk8capicmd_64 is renamed gsk9certutil_64, so use whichever is present.
+GSK_TOOLS="gsk8capicmd_64 gsk9certutil_64"
 GSK_CMD=""
 for tool in $GSK_TOOLS; do
     if [ -x "$instance_home/sqllib/gskit/bin/$tool" ]; then
@@ -40,10 +35,10 @@ for tool in $GSK_TOOLS; do
     fi
 done
 if [ -z "$GSK_CMD" ]; then
-    echo "ERROR: GSKit tool (gsk9certutil_64 or gsk8capicmd_64) not found for Db2 version ${DB2_VERSION}"
+    echo "ERROR: GSKit tool (gsk9certutil_64 or gsk8capicmd_64) not found"
     exit 1
 fi
-echo "INFO: Db2 version ${DB2_VERSION}, using GSKit tool: ${GSK_CMD}"
+echo "INFO: Using GSKit tool: ${GSK_CMD}"
 
 ### Verify the backup files
 
