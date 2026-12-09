@@ -18,6 +18,12 @@ This role provides support to install and configure AI Broker:
 | [`aiservice_watsonxai_apikey`](#aiservice_watsonxai_apikey) | Conditional | None |
 | [`aiservice_watsonxai_url`](#aiservice_watsonxai_url) | Conditional | None |
 | [`aiservice_watsonxai_project_id`](#aiservice_watsonxai_project_id) | Conditional | None |
+| [`aiservice_llm_provider`](#aiservice_llm_provider) | No | None |
+| [`aiservice_llm_api_format`](#aiservice_llm_api_format) | No | None |
+| [`aiservice_llm_model_id`](#aiservice_llm_model_id) | No | None |
+| [`aiservice_llm_client_id`](#aiservice_llm_client_id) | No | None |
+| [`aiservice_llm_client_secret`](#aiservice_llm_client_secret) | No | None |
+| [`aiservice_llm_refresh_token`](#aiservice_llm_refresh_token) | No | None |
 | [`tenant_entitlement_type`](#tenant_entitlement_type) | No | `standard` |
 | [`tenant_entitlement_start_date`](#tenant_entitlement_start_date) | No | None |
 | [`tenant_entitlement_end_date`](#tenant_entitlement_end_date) | No | None |
@@ -90,6 +96,70 @@ WatsonX AI project identifier (UUID format, e.g. `12345678-1234-1234-1234-123456
 - Default: None
 
 Find the project ID in the IBM Cloud watsonx.ai project settings; the project must exist before configuring AI Broker.
+
+### LLM Provider Integration
+
+Optionally configure credentials for an LLM provider other than watsonx.ai, for example Google GEAP or AWS Bedrock Mantle. These values are written to the same tenant secret as the WatsonX AI credentials (`<tenant>----wx-secret`), so both can be configured at the same time. Each `llm_*` key is only written when its variable is non-empty.
+
+#### aiservice_llm_provider
+
+Name of the LLM provider the tenant's credentials are for — for example `geap` or `aws-bedrock-mantle`.
+
+- **Optional**
+- Environment Variable: `AISERVICE_LLM_PROVIDER`
+- Default: None
+
+Identifies the source of the model; it is reported as the `model_type` in the usage returned to the caller, so it can be used for reporting and cost purposes. Written to the tenant secret as `llm_provider`.
+
+#### aiservice_llm_api_format
+
+The API format the LLM provider speaks — for example `openai` for OpenAI-compatible endpoints.
+
+- **Optional**
+- Environment Variable: `AISERVICE_LLM_API_FORMAT`
+- Default: None
+
+`aiservice_llm_provider` says *who* the provider is, `aiservice_llm_api_format` says *how to talk to it*. They are separate because one provider can offer more than one connection type. Written to the tenant secret as `llm_api_format`, for example `llm_provider=geap` with `llm_api_format=openai`.
+
+#### aiservice_llm_model_id
+
+Model identifier to use with the provider — for example `openai/gpt-oss-120b-maas`.
+
+- **Optional**
+- Environment Variable: `AISERVICE_LLM_MODEL_ID`
+- Default: None
+
+Selects the model used with the configured provider. Written to the tenant secret as `llm_model_id`.
+
+#### aiservice_llm_client_id
+
+OAuth client ID for a non-WatsonX provider such as Google GEAP.
+
+- **Optional**
+- Environment Variable: `AISERVICE_LLM_CLIENT_ID`
+- Default: None
+
+When set, `llm_client_id`, `llm_client_secret` and `llm_refresh_token` are written to the tenant secret together, so also set `aiservice_llm_client_secret` and `aiservice_llm_refresh_token`.
+
+#### aiservice_llm_client_secret
+
+OAuth client secret for a non-WatsonX provider.
+
+- **Required** when `aiservice_llm_client_id` is set
+- Environment Variable: `AISERVICE_LLM_CLIENT_SECRET`
+- Default: None
+
+Stored as `llm_client_secret`. Store it securely and never commit it to version control.
+
+#### aiservice_llm_refresh_token
+
+OAuth refresh token for a non-WatsonX provider.
+
+- **Required** when `aiservice_llm_client_id` is set
+- Environment Variable: `AISERVICE_LLM_REFRESH_TOKEN`
+- Default: None
+
+Stored as `llm_refresh_token`. Store it securely and never commit it to version control.
 
 ### Entitlement Configuration
 
