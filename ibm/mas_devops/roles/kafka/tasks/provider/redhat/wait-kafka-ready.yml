@@ -1,0 +1,20 @@
+---
+# Wait for the Kafka cluster to be Ready and reconciled.
+# Optional vars: wait_operator_version (minimum operator version that reconciled the cluster),
+#                wait_kafka_version (Kafka version the cluster must be running)
+- name: "wait-kafka-ready : Wait for Kafka cluster {{ kafka_cluster_name }} to be Ready"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+  register: _kafka_wait
+  retries: "{{ kafka_ready_wait_retries }}"
+  delay: 20
+  until:
+    - _kafka_wait.resources | length > 0
+    - _kafka_wait.resources[0].status.conditions is defined
+    - (_kafka_wait.resources[0].status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list | first | default('False')) == 'True'
+    - (_kafka_wait.resources[0].status.observedGeneration | default(-1)) == _kafka_wait.resources[0].metadata.generation
+    - wait_operator_version is not defined or (_kafka_wait.resources[0].status.operatorLastSuccessfulVersion | default('0.0.0')) is version(wait_operator_version, '>=')
+    - wait_kafka_version is not defined or (_kafka_wait.resources[0].status.kafkaVersion | default('')) == wait_kafka_version
