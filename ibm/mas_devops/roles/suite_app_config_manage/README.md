@@ -14,7 +14,6 @@ This role provides post-installation configuration actions for the Maximo Manage
 | `bim` | `suite_manage_bim_config` | Configure BIM (Building Information Models) support: create the BIM folders on the mounted PVC and set the `bim.*` system properties |
 | `birt` | `suite_manage_birt_report_config` | Configure the BIRT report server bundle for Manage |
 | `custfiles` | `suite_manage_customer_files_config` | Provision the IBM COS / AWS S3 buckets (main, recovery, backup) used to store Manage customer files, and import the storage certificates |
-| `eventstreams` | `configure_manage_eventstreams` | Configure Manage to use IBM Cloud Event Streams: import the Event Streams certificates, set the `mxe.*` system properties and insert the Kafka message hub provider, queues and cron task definitions |
 | `imagestitching` | `suite_manage_imagestitching_config` | Configure persistent storage for Manage image stitching files (Civil component) |
 | `import-certs` | `suite_manage_import_certs_config` | Import certificates into the ManageWorkspace CR so they are added to the Manage truststore |
 | `dbc-scripts` | `suite_manage_load_dbc_scripts` | Load DBC (database configuration) scripts into the Manage database via the maxinst pod |
@@ -33,7 +32,6 @@ This role provides post-installation configuration actions for the Maximo Manage
 | [`mas_manage_custfiles_provider`](#mas_manage_custfiles_provider) | Conditional | Legacy `COS_TYPE` |
 | [`mas_manage_logging_provider`](#mas_manage_logging_provider) | Conditional | Legacy `COS_TYPE` |
 | [`mas_manage_birt_report_bundle_name`](#mas_manage_birt_report_bundle_name) | No | `rpt` |
-| [`mas_manage_eventstreams_name`](#mas_manage_eventstreams_name) | Conditional | None |
 | [`mas_manage_imagestitching_pvc_name`](#mas_manage_imagestitching_pvc_name) | No | `manage-imagestitching` |
 | [`manage_certificates`](#manage_certificates) | Conditional | None |
 | [`mas_manage_dbc_script_path_local`](#mas_manage_dbc_script_path_local) | Conditional | None |
@@ -46,7 +44,7 @@ Most action-specific variables are only required when the corresponding action i
 
 #### suite_app_config_manage_actions
 
-The actions to run, either as a list or as a comma-separated string — any combination of `attachments`, `bim`, `birt`, `custfiles`, `eventstreams`, `imagestitching`, `import-certs`, `dbc-scripts`, `logging`, and `pvc`.
+The actions to run, either as a list or as a comma-separated string — any combination of `attachments`, `bim`, `birt`, `custfiles`, `imagestitching`, `import-certs`, `dbc-scripts`, `logging`, and `pvc`.
 
 - **Required**
 - Environment Variable: `SUITE_APP_CONFIG_MANAGE_ACTIONS`
@@ -119,19 +117,6 @@ Name used for the report server bundle when one is not already configured (actio
 - **Optional**
 - Environment Variable: `MANAGE_REPORT_BUNDLE_SERVER_NAME`
 - Default: `rpt`
-
-#### mas_manage_eventstreams_name
-
-The IBM Cloud Event Streams instance name (action: `eventstreams`) — identifies the Event Streams service instance whose Kafka brokers Manage is configured to use.
-
-- **Required** for the action
-- Environment Variable: `EVENTSTREAMS_NAME`
-- Default: None
-
-Related settings: `mas_manage_eventstreams_location` (`us-east`), `ibmcloud_apikey`, `ibmcloud_resourcegroup` (`Default`), `db2wh_dbname` (`BLUDB`), `cpd_meta_namespace` (the CP4D namespace hosting the Manage Db2 Warehouse), and `mas_manage_eventstreams_manage_url_subdomain` (`main`; the former role hardcoded this value, override when the Manage UI route uses a different workspace subdomain).
-
-!!! warning
-    This action inserts a dummy Kafka password during configuration (not the actual one); the real password must be configured manually via the Manage administration dashboard afterwards.
 
 #### mas_manage_imagestitching_pvc_name
 
