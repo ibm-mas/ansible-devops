@@ -16,8 +16,11 @@
 
 # 3. Determine upgrade target
 # -----------------------------------------------------------------------------
-# Default mas_channel based on the current version of the
-# installed MAS core if not provided by the user specifically
+# When mas_channel is not provided by the user the target is auto-selected
+# as the next release after the currently installed MAS core channel. When
+# mas_channel is provided it is the target channel for the upgrade. When
+# the installed channel is already the latest release there is no upgrade
+# target and the role takes no action (see the final debug task in this file).
 - name: "Get subscription for ibm-mas"
   kubernetes.core.k8s_info:
     api_version: operators.coreos.com/v1alpha1
@@ -37,11 +40,23 @@
 - name: "Set upgrade target explicitly"
   when:
     - mas_channel is defined and mas_channel != ""
-    - mas_channel in upgrade_path
   set_fact:
-    target_mas_channel: "{{ upgrade_path[mas_channel] }}"
+    target_mas_channel: "{{ mas_channel }}"
 
+- name: "Assert that the explicitly defined upgrade target is a known channel"
+  when:
+    - mas_channel is defined and mas_channel != ""
+  assert:
+    that: mas_channel in upgrade_requirement['core']
+    fail_msg: >-
+      Unknown MAS core channel '{{ mas_channel }}', supported channels are:
+      {{ upgrade_requirement['core'].keys() | list | join(', ') }}
+
+# Auto-detect is a no-op when the installed channel is already the latest
+# release (it is not an upgrade_path key): there is no target to assert and
+# the play continues to the no-op debug task at the end of this file.
 - name: "Assert upgrade target is defined"
+  when: mas_channel is defined and mas_channel != "" or target_mas_channel is defined
   assert:
     that: target_mas_channel is defined
     fail_msg: "Unable to determine upgrade target: mas_channel={{ mas_channel | default('<undefined>') }}"
@@ -49,71 +64,78 @@
 
 # 4. Validate target upgrade channel exists in the package manifest
 # -----------------------------------------------------------------------------
-- name: "Lookup PackageManifest: ibm-mas"
-  kubernetes.core.k8s_info:
-    api_version: v1
-    kind: PackageManifest
-    name: "ibm-mas"
-    namespace: openshift-marketplace
-  register: mas_channel_lookup
-  no_log: true # This generates a huge amount of (useless) logging
+# Skipped when auto-detect found no upgrade target (the installed channel
+# is already the latest release) -- the role takes no action.
+- name: "Validate the target channel against the package manifest"
+  when: target_mas_channel is defined
+  block:
+    - name: "Lookup PackageManifest: ibm-mas"
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: PackageManifest
+        name: "ibm-mas"
+        namespace: openshift-marketplace
+      register: mas_channel_lookup
+      no_log: true # This generates a huge amount of (useless) logging
 
-- name: Assert that PackageManifest exists
-  ansible.builtin.assert:
-    that:
-      - mas_channel_lookup is defined
-      - mas_channel_lookup.resources is defined
-      - mas_channel_lookup.resources | length == 1
-    fail_msg: "PackageManifest not found: ibm-mas"
+    - name: Assert that PackageManifest exists
+      ansible.builtin.assert:
+        that:
+          - mas_channel_lookup is defined
+          - mas_channel_lookup.resources is defined
+          - mas_channel_lookup.resources | length == 1
+        fail_msg: "PackageManifest not found: ibm-mas"
 
-- name: Get channels list from PackageManifest
-  ansible.builtin.set_fact:
-    op_channels_in_pm: "{{ mas_channel_lookup.resources[0].status.channels | default([], true) }}"
+    - name: Get channels list from PackageManifest
+      ansible.builtin.set_fact:
+        op_channels_in_pm: "{{ mas_channel_lookup.resources[0].status.channels | default([], true) }}"
 
-- name: Find app channel index in channels list
-  ansible.builtin.set_fact:
-    op_channel_idx_in_pm: >-
-      {{ lookup('ansible.utils.index_of',
-                data=op_channels_in_pm,
-                test='eq',
-                value=target_mas_channel,
-                key='name') }}
+    - name: Find app channel index in channels list
+      ansible.builtin.set_fact:
+        op_channel_idx_in_pm: >-
+          {{ lookup('ansible.utils.index_of',
+                    data=op_channels_in_pm,
+                    test='eq',
+                    value=target_mas_channel,
+                    key='name') }}
 
-- name: Set mas_channel to the found channel name
-  ansible.builtin.set_fact:
-    mas_channel: "{{ op_channels_in_pm[op_channel_idx_in_pm | int].name }}"
-  when:
-    - op_channel_idx_in_pm is defined
-    - (op_channel_idx_in_pm | type_debug) != 'list'
-    - (op_channel_idx_in_pm | int(default=-1)) >= 0
+    - name: Set mas_channel to the found channel name
+      ansible.builtin.set_fact:
+        mas_channel: "{{ op_channels_in_pm[op_channel_idx_in_pm | int].name }}"
+      when:
+        - op_channel_idx_in_pm is defined
+        - (op_channel_idx_in_pm | type_debug) != 'list'
+        - (op_channel_idx_in_pm | int(default=-1)) >= 0
 
-- name: Set fallback target channel
-  ansible.builtin.set_fact:
-    fallback_target_channel: "{{ target_mas_channel }}-feature"
+    - name: Set fallback target channel
+      ansible.builtin.set_fact:
+        fallback_target_channel: "{{ target_mas_channel }}-feature"
 
-- name: Find channel with -feature if not found
-  ansible.builtin.set_fact:
-    op_channel_idx_in_pm_with_feature: >-
-      {{ lookup('ansible.utils.index_of',
-                data=op_channels_in_pm,
-                test='eq',
-                value=fallback_target_channel,
-                key='name') }}
+    - name: Find channel with -feature if not found
+      ansible.builtin.set_fact:
+        op_channel_idx_in_pm_with_feature: >-
+          {{ lookup('ansible.utils.index_of',
+                    data=op_channels_in_pm,
+                    test='eq',
+                    value=fallback_target_channel,
+                    key='name') }}
 
-- name: Set mas_channel to the found channel name
-  ansible.builtin.set_fact:
-    mas_channel: "{{ op_channels_in_pm[op_channel_idx_in_pm_with_feature | int].name }}"
-  when:
-    - mas_channel is not defined
-    - op_channel_idx_in_pm_with_feature is defined
-    - (op_channel_idx_in_pm_with_feature | type_debug) != 'list'
-    - (op_channel_idx_in_pm_with_feature | int(default=-1)) >= 0
+    - name: Set mas_channel to the found channel name
+      ansible.builtin.set_fact:
+        mas_channel: "{{ op_channels_in_pm[op_channel_idx_in_pm_with_feature | int].name }}"
+      when:
+        # Only try the -feature channel when the exact target channel was not found
+        - (op_channel_idx_in_pm | type_debug) == 'list' or (op_channel_idx_in_pm | int(default=-1)) < 0
+        - op_channel_idx_in_pm_with_feature is defined
+        - (op_channel_idx_in_pm_with_feature | type_debug) != 'list'
+        - (op_channel_idx_in_pm_with_feature | int(default=-1)) >= 0
 
-- name: Raise error if channel not found
-  ansible.builtin.fail:
-    msg: "Upgrade not possible. Channel {{ mas_channel }} not found in PackageManifest."
-  when:
-    - mas_channel is not defined
+    - name: Raise error if channel not found
+      ansible.builtin.fail:
+        msg: "Upgrade not possible. Neither {{ target_mas_channel }} nor {{ fallback_target_channel }} found in PackageManifest ibm-mas."
+      when:
+        - (op_channel_idx_in_pm | type_debug) == 'list' or (op_channel_idx_in_pm | int(default=-1)) < 0
+        - (op_channel_idx_in_pm_with_feature | type_debug) == 'list' or (op_channel_idx_in_pm_with_feature | int(default=-1)) < 0
 
 
 # 5. Provide debug information

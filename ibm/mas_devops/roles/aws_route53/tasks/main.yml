@@ -40,7 +40,7 @@
   shell: |
     aws route53 list-hosted-zones-by-name |
     jq --arg name "{{ route53_hosted_zone_name }}." \
-    -r '.HostedZones | .[] | select(.Name=="\($name)") | .Id'
+    -r '.HostedZones[] | select(.Name=="\($name)" and .Config.PrivateZone==false) | .Id'
   register: aws_hosted_zone_lookup_output
 
 - set_fact:
@@ -62,7 +62,7 @@
       shell: |
         aws route53 list-hosted-zones-by-name |
         jq --arg name "{{ route53_hosted_zone_name }}." \
-        -r '.HostedZones | .[] | select(.Name=="\($name)") | .Id'
+        -r '.HostedZones[] | select(.Name=="\($name)" and .Config.PrivateZone==false) | .Id'
       register: aws_hosted_zone_lookup_output
 
     - set_fact:

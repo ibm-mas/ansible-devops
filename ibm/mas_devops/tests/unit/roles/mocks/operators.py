@@ -11,9 +11,10 @@ logic, and developer-facing add_* methods for OLM resources:
 
   operators.coreos.com/v2:
   - OperatorCondition
-"""
 
-from typing import Dict, List, Optional
+  packages.operators.coreos.com/v1:
+  - PackageManifest
+"""
 
 # ---------------------------------------------------------------------------
 # API discovery constants
@@ -37,6 +38,24 @@ API_GROUP_LIST_ENTRY = {
         {"groupVersion": "operators.coreos.com/v2", "version": "v2"},
     ],
     "preferredVersion": {"groupVersion": "operators.coreos.com/v1alpha1", "version": "v1alpha1"},
+}
+
+PACKAGES_API_GROUP = {
+    "kind": "APIGroup",
+    "apiVersion": "v1",
+    "name": "packages.operators.coreos.com",
+    "versions": [
+        {"groupVersion": "packages.operators.coreos.com/v1", "version": "v1"},
+    ],
+    "preferredVersion": {"groupVersion": "packages.operators.coreos.com/v1", "version": "v1"},
+}
+
+PACKAGES_API_GROUP_LIST_ENTRY = {
+    "name": "packages.operators.coreos.com",
+    "versions": [
+        {"groupVersion": "packages.operators.coreos.com/v1", "version": "v1"},
+    ],
+    "preferredVersion": {"groupVersion": "packages.operators.coreos.com/v1", "version": "v1"},
 }
 
 RESOURCE_LIST = {
@@ -83,6 +102,21 @@ RESOURCE_LIST_V2 = {
     ],
 }
 
+PACKAGES_RESOURCE_LIST = {
+    "kind": "APIResourceList",
+    "apiVersion": "v1",
+    "groupVersion": "packages.operators.coreos.com/v1",
+    "resources": [
+        {
+            "name": "packagemanifests",
+            "singularName": "packagemanifest",
+            "namespaced": True,
+            "kind": "PackageManifest",
+            "verbs": ["get", "list"],
+        },
+    ],
+}
+
 
 # ---------------------------------------------------------------------------
 # Resource factories
@@ -93,7 +127,7 @@ def make_subscription(
     namespace: str,
     name: str,
     installed_csv: str,
-    current_csv: Optional[str] = None,
+    current_csv: str | None = None,
     install_plan_generation: int = 1,
     channel: str = "stable",
     source: str = "ibm-operator-catalog",
@@ -152,7 +186,7 @@ def make_csv(namespace: str, name: str) -> dict:
     }
 
 
-def make_install_plan(namespace: str, name: str, csv_names: List[str]) -> dict:
+def make_install_plan(namespace: str, name: str, csv_names: list[str]) -> dict:
     """Return a minimal OLM InstallPlan object.
 
     Args:
@@ -194,6 +228,32 @@ def make_operator_condition(namespace: str, name: str) -> dict:
     }
 
 
+def make_package_manifest(namespace: str, package: str, channels: dict[str, str], default_channel: str | None = None) -> dict:
+    """Return a minimal PackageManifest object.
+
+    Args:
+        namespace (str): Catalog source namespace (usually "openshift-marketplace")
+        package (str): Package name (the manifest's metadata.name)
+        channels (dict): Channel name -> currentCSV (the channel head)
+        default_channel (str, optional): Default channel. Defaults to the first channel.
+
+    Returns:
+        dict: PackageManifest resource body
+    """
+    return {
+        "apiVersion": "packages.operators.coreos.com/v1",
+        "kind": "PackageManifest",
+        "metadata": {"name": package, "namespace": namespace},
+        "status": {
+            "packageName": package,
+            "catalogSource": "ibm-operator-catalog",
+            "catalogSourceNamespace": namespace,
+            "defaultChannel": default_channel or next(iter(channels)),
+            "channels": [{"name": channel, "currentCSV": current_csv} for channel, current_csv in channels.items()],
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # Shared response helpers
 # ---------------------------------------------------------------------------
@@ -210,7 +270,7 @@ def _not_found(kind: str, name: str) -> dict:
     }
 
 
-def _deleted(kind: str, name: Optional[str]) -> dict:
+def _deleted(kind: str, name: str | None) -> dict:
     return {
         "kind": "Status",
         "apiVersion": "v1",
@@ -226,6 +286,7 @@ def _deleted(kind: str, name: Optional[str]) -> dict:
 
 _API_VERSION = "operators.coreos.com/v1alpha1"
 _API_VERSION_V2 = "operators.coreos.com/v2"
+_PACKAGES_API_VERSION = "packages.operators.coreos.com/v1"
 
 
 class OperatorsMixin:
@@ -236,14 +297,16 @@ class OperatorsMixin:
         _csvs: In-memory store of ClusterServiceVersion resources keyed by (namespace, name).
         _install_plans: In-memory store of InstallPlan resources keyed by (namespace, name).
         _operator_conditions: In-memory store of OperatorCondition resources keyed by (namespace, name).
+        _package_manifests: In-memory store of PackageManifest resources keyed by (namespace, name).
     """
 
     def _init_operators(self):
         """Initialise the OLM resource stores. Called by FakeKubernetesServer.__init__."""
-        self._subscriptions: Dict[tuple, dict] = {}
-        self._csvs: Dict[tuple, dict] = {}
-        self._install_plans: Dict[tuple, dict] = {}
-        self._operator_conditions: Dict[tuple, dict] = {}
+        self._subscriptions: dict[tuple, dict] = {}
+        self._csvs: dict[tuple, dict] = {}
+        self._install_plans: dict[tuple, dict] = {}
+        self._operator_conditions: dict[tuple, dict] = {}
+        self._package_manifests: dict[tuple, dict] = {}
 
     # ------------------------------------------------------------------
     # Developer-facing API
@@ -254,7 +317,7 @@ class OperatorsMixin:
         namespace: str,
         name: str,
         installed_csv: str,
-        current_csv: Optional[str] = None,
+        current_csv: str | None = None,
         install_plan_generation: int = 1,
         channel: str = "stable",
         source: str = "ibm-operator-catalog",
@@ -285,7 +348,7 @@ class OperatorsMixin:
         """
         self._csvs[(namespace, name)] = make_csv(namespace, name)
 
-    def add_install_plan(self, namespace: str, name: str, csv_names: List[str]):
+    def add_install_plan(self, namespace: str, name: str, csv_names: list[str]):
         """Register an InstallPlan in the fake server.
 
         Args:
@@ -304,11 +367,26 @@ class OperatorsMixin:
         """
         self._operator_conditions[(namespace, name)] = make_operator_condition(namespace, name)
 
+    def add_package_manifest(self, namespace: str, package: str, channels: dict[str, str], default_channel: str | None = None):
+        """Register a PackageManifest in the fake server.
+
+        The channel heads are what the subscription convergence gate resolves
+        its targets from, so a test driving the approval gate registers the
+        manifest whose channels match the subscription's channel.
+
+        Args:
+            namespace (str): Catalog source namespace (usually "openshift-marketplace")
+            package (str): Package name
+            channels (dict): Channel name -> currentCSV (the channel head)
+            default_channel (str, optional): Default channel. Defaults to the first channel.
+        """
+        self._package_manifests[(namespace, package)] = make_package_manifest(namespace, package, channels, default_channel)
+
     # ------------------------------------------------------------------
     # Internal routing (called by _Handler via generic dispatch)
     # ------------------------------------------------------------------
 
-    def _handle_apis_get(self, ns: str, resource: str, name: Optional[str]) -> Optional[tuple]:
+    def _handle_apis_get(self, ns: str, resource: str, name: str | None) -> tuple | None:
         """Handle a GET for an OLM namespaced resource.
 
         Returns None if the resource name is not owned by this mixin, allowing
@@ -347,9 +425,16 @@ class OperatorsMixin:
             items = [v for (n, _), v in self._operator_conditions.items() if n == ns]
             return 200, {"apiVersion": _API_VERSION_V2, "kind": "OperatorConditionList", "metadata": {}, "items": items}
 
+        if resource == "packagemanifests":
+            if name:
+                obj = self._package_manifests.get((ns, name))
+                return (200, obj) if obj else (404, _not_found("PackageManifest", name))
+            items = [v for (n, _), v in self._package_manifests.items() if n == ns]
+            return 200, {"apiVersion": _PACKAGES_API_VERSION, "kind": "PackageManifestList", "metadata": {}, "items": items}
+
         return None
 
-    def _handle_apis_patch(self, ns: str, resource: str, name: str, body: dict) -> Optional[tuple]:
+    def _handle_apis_patch(self, ns: str, resource: str, name: str, body: dict) -> tuple | None:
         """Handle a PATCH for an OLM namespaced resource.
 
         For Subscriptions, bumps installPlanGeneration and merges the spec so
@@ -379,14 +464,20 @@ class OperatorsMixin:
         if "spec" in body:
             obj.setdefault("spec", {}).update(body["spec"])
 
-        # Bump installPlanGeneration so the until: condition resolves
+        # Model the convergence the subscription approval gate waits for: the
+        # channel change resolves (installPlanGeneration bumps, state returns
+        # to AtLatestKnown) and the CSV rolls out to the channel's head
+        # (installedCSV promotes to currentCSV). Tests that do not set
+        # currentCSV ahead of installedCSV are unaffected by the promotion.
         obj.setdefault("status", {})
         obj["status"]["installPlanGeneration"] = obj["status"].get("installPlanGeneration", 1) + 1
         obj["status"]["state"] = "AtLatestKnown"
+        if obj["status"].get("currentCSV"):
+            obj["status"]["installedCSV"] = obj["status"]["currentCSV"]
 
         return 200, obj
 
-    def _handle_apis_delete(self, ns: str, resource: str, name: Optional[str]) -> Optional[tuple]:
+    def _handle_apis_delete(self, ns: str, resource: str, name: str | None) -> tuple | None:
         """Handle a DELETE for an OLM namespaced resource.
 
         Returns None if the resource name is not owned by this mixin.
