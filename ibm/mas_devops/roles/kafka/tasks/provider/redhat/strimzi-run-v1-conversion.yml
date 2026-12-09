@@ -1,0 +1,45 @@
+---
+# Run the Strimzi v1 API conversion tool as a Job, using the image of the running operator.
+# Required var: v1_conversion_command (convert-resource or crd-upgrade)
+- name: "strimzi-v1-conversion : Lookup the operator deployment"
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ kafka_namespace }}"
+    label_selectors:
+      - "operators.coreos.com/{{ kafka_operator_name }}.{{ kafka_namespace }}"
+  register: _conv_operator
+
+- name: "strimzi-v1-conversion : Assert that the operator deployment was found"
+  assert:
+    that: _conv_operator.resources | length > 0
+    fail_msg: "Unable to find the Strimzi operator deployment in {{ kafka_namespace }}"
+
+- name: "strimzi-v1-conversion : Run {{ v1_conversion_command }}"
+  vars:
+    v1_conversion_image: "{{ _conv_operator.resources[0].spec.template.spec.containers[0].image }}"
+  block:
+    - name: "strimzi-v1-conversion : Apply the conversion Job and RBAC"
+      kubernetes.core.k8s:
+        apply: yes
+        template: templates/redhat/v1-api-conversion.yml.j2
+
+    - name: "strimzi-v1-conversion : Wait for the Job to complete"
+      kubernetes.core.k8s_info:
+        api_version: batch/v1
+        kind: Job
+        namespace: "{{ kafka_namespace }}"
+        name: "strimzi-v1-{{ v1_conversion_command }}"
+      register: _conv_job
+      retries: 60
+      delay: 10
+      until: (_conv_job.resources[0].status.succeeded | default(0)) >= 1
+  always:
+    - name: "strimzi-v1-conversion : Remove the conversion Job and RBAC"
+      kubernetes.core.k8s:
+        state: absent
+        template: templates/redhat/v1-api-conversion.yml.j2
+        delete_options:
+          propagationPolicy: Foreground
+      vars:
+        v1_conversion_image: "{{ _conv_operator.resources[0].spec.template.spec.containers[0].image }}"
