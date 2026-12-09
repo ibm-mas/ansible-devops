@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: strimzi-v1-api-conversion
+  namespace: "{{ kafka_namespace }}"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: strimzi-v1-api-conversion-{{ kafka_namespace }}
+rules:
+  - apiGroups: ["kafka.strimzi.io"]
+    resources: [kafkas, kafkanodepools, kafkaconnects, kafkaconnectors, kafkabridges, kafkamirrormaker2s, kafkarebalances, kafkatopics, kafkausers]
+    verbs: [get, list, patch, update]
+  - apiGroups: ["core.strimzi.io"]
+    resources: [strimzipodsets]
+    verbs: [get, list, patch, update]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: [customresourcedefinitions, customresourcedefinitions/status]
+    resourceNames:
+      - kafkabridges.kafka.strimzi.io
+      - kafkaconnectors.kafka.strimzi.io
+      - kafkaconnects.kafka.strimzi.io
+      - kafkamirrormaker2s.kafka.strimzi.io
+      - kafkanodepools.kafka.strimzi.io
+      - kafkarebalances.kafka.strimzi.io
+      - kafkas.kafka.strimzi.io
+      - kafkatopics.kafka.strimzi.io
+      - kafkausers.kafka.strimzi.io
+      - strimzipodsets.core.strimzi.io
+    verbs: [get, list, patch, update]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: [customresourcedefinitions]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: strimzi-v1-api-conversion-{{ kafka_namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: strimzi-v1-api-conversion
+    namespace: "{{ kafka_namespace }}"
+roleRef:
+  kind: ClusterRole
+  name: strimzi-v1-api-conversion-{{ kafka_namespace }}
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: strimzi-v1-{{ v1_conversion_command }}
+  namespace: "{{ kafka_namespace }}"
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      serviceAccountName: strimzi-v1-api-conversion
+      restartPolicy: OnFailure
+      containers:
+        - name: strimzi-v1-api-conversion
+          image: "{{ v1_conversion_image }}"
+          command:
+            - /opt/v1-api-conversion/bin/v1-api-conversion.sh
+            - "{{ v1_conversion_command }}"
+{% if v1_conversion_command == 'convert-resource' %}
+            - --all-namespaces
+{% endif %}

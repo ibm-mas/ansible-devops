@@ -41,24 +41,39 @@
     dest: "./{{ kafka_cluster_name }}-backup.yml"
 
 
-# 4. Deploy the controller as NodePool
+# 4. Move the existing brokers into a node pool WITHOUT renaming anything
 # -----------------------------------------------------------------------------
-- name: "Create the Controller"
+# To keep the existing broker pods, PVCs and data, Strimzi requires the pool that
+# adopts the existing brokers to be named "kafka", with the replicas, storage and
+# resources of the existing cluster. Any other name creates NEW brokers with NEW
+# volumes and the data on the old volumes is not used.
+- name: "Set the broker pool name used to adopt the existing brokers"
+  set_fact:
+    kafka_broker_pool_name: kafka
+
+- name: "Assert that the existing Kafka CR has the settings needed to adopt the brokers"
+  assert:
+    that:
+      - kafka_cluster_cr.resources[0].spec.kafka.replicas is defined
+      - kafka_cluster_cr.resources[0].spec.kafka.storage is defined
+    fail_msg: "Cannot read spec.kafka.replicas/storage from {{ kafka_cluster_name }}. Aborting before any change is made..."
+
+# deleteClaim is forced to false so that deleting the pool can never delete the data volumes
+- name: "Build the storage configuration of the adopting broker pool"
+  set_fact:
+    kafka_adopt_storage: >-
+      {% set s = kafka_cluster_cr.resources[0].spec.kafka.storage | to_json | from_json %}{% if s.type == 'jbod' %}{% for v in s.volumes %}{% set _ = v.update({'deleteClaim': false}) %}{% endfor %}{% else %}{% set _ = s.update({'deleteClaim': false}) %}{% endif %}{{ s }}
+
+- name: "Create the broker node pool that adopts the existing brokers"
   kubernetes.core.k8s:
     apply: yes
-    template: "templates/redhat/nodepools/controller.yml.j2"
+    template: "templates/redhat/nodepools/broker-adopt.yml.j2"
 
 
-# 5. Deploy the Broker as NodePool
+# 5. Enable node pools in the Kafka CR and wait for the cluster to settle
 # -----------------------------------------------------------------------------
-- name: "Create the Broker"
-  kubernetes.core.k8s:
-    apply: yes
-    template: "templates/redhat/nodepools/broker.yml.j2"
-
-
-# 6. Enable NodePool in the Kafka CR
-# -----------------------------------------------------------------------------
+# Applying the pool and the annotation causes no rolling update, the resources
+# remain identical to how they were before.
 - name: "Enable NodePool in the Kafka CR"
   kubernetes.core.k8s:
     api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
@@ -72,9 +87,42 @@
           strimzi.io/kraft: disabled
           strimzi.io/node-pools: enabled
 
+- name: "Wait for the Kafka cluster to be Ready after enabling node pools"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+  register: kafka_cluster_cr
+  retries: 30
+  delay: 20
+  until:
+    - kafka_cluster_cr.resources | length > 0
+    - kafka_cluster_cr.resources[0].status.conditions is defined
+    - (kafka_cluster_cr.resources[0].status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list | first | default('False')) == 'True'
 
-# 7. Trigger the ZooKeeper migration to KRaft
+- name: "Verify the brokers kept their names, so their data volumes are still used"
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ kafka_namespace }}"
+    label_selectors:
+      - "strimzi.io/cluster={{ kafka_cluster_name }}"
+      - "strimzi.io/pool-name={{ kafka_broker_pool_name }}"
+  register: adopted_broker_pods
+  failed_when:
+    - adopted_broker_pods.resources | length != kafka_cluster_cr.resources[0].spec.kafka.replicas | int
+    - adopted_broker_pods.resources | map(attribute='metadata.name') | reject('match', '^' ~ kafka_cluster_name ~ '-kafka-[0-9]+$') | list | length > 0
+
+
+# 6. Deploy the controllers and start the migration immediately
 # -----------------------------------------------------------------------------
+# Errors from controllers running in a ZooKeeper based cluster are expected until the
+# migration annotation is applied, so the next two steps must follow each other.
+- name: "Create the Controller"
+  kubernetes.core.k8s:
+    apply: yes
+    template: "templates/redhat/nodepools/controller.yml.j2"
+
 - name: "Trigger the ZooKeeper migration to KRaft"
   kubernetes.core.k8s:
     api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
@@ -217,6 +265,17 @@
     patch:
       - op: remove
         path: /spec/kafka/replicas
+  failed_when: false
+
+- name: "Remove kafka.resources field (now defined on the node pool)"
+  kubernetes.core.k8s_json_patch:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+    patch:
+      - op: remove
+        path: /spec/kafka/resources
   failed_when: false
 
 - name: "Remove deprecated kafka.storage field"

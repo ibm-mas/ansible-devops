@@ -1,0 +1,77 @@
+---
+# Move the operator (and then Kafka) to one stage of kafka_strimzi_upgrade_stages. Variable: stage
+- include_tasks: tasks/provider/redhat/strimzi-get-operator-version.yml
+- include_tasks: tasks/provider/redhat/detect-kafka-api-version.yml
+
+- name: "strimzi-run-stage : Lookup the Kafka CR"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+  register: _stage_kafka_before
+
+# Evaluated once. A "when" on the block below is re-evaluated for every task inside it, and the
+# operator version changes part way through the stage.
+# A stage is needed when either the operator or Kafka is behind it. Checking only the operator would skip
+# moving Kafka when the operator is already at the stage version, and the next operator would then
+# refuse the Kafka version.
+- name: "strimzi-run-stage : Decide what stage {{ stage.operator }} needs"
+  set_fact:
+    kafka_stage_operator_needed: "{{ kafka_current_operator_version is version(stage.operator, '<') }}"
+    kafka_stage_kafka_needed: "{{ _stage_kafka_before.resources[0].spec.kafka.version is version(stage.kafka_version, '<') }}"
+
+- name: "strimzi-run-stage : Stage {{ stage.operator }} ({{ stage.channel }})"
+  when: kafka_stage_operator_needed | bool or kafka_stage_kafka_needed | bool
+  block:
+    - name: "strimzi-run-stage : Debug"
+      debug:
+        msg:
+          - "Strimzi operator {{ kafka_current_operator_version }}, stage {{ stage.channel }}, switch operator: {{ kafka_stage_operator_needed }}"
+          - "Kafka {{ _stage_kafka_before.resources[0].spec.kafka.version }}, stage version {{ stage.kafka_version }}, move Kafka: {{ kafka_stage_kafka_needed }}"
+
+    - include_tasks: tasks/provider/redhat/strimzi-prepare-v1.yml
+      when:
+        - kafka_stage_operator_needed | bool
+        - stage.prepare_v1 | default(false) | bool
+
+    - include_tasks: tasks/provider/redhat/strimzi-switch-channel.yml
+      vars:
+        target_channel: "{{ stage.channel }}"
+      when: kafka_stage_operator_needed | bool
+
+    - include_tasks: tasks/provider/redhat/detect-kafka-api-version.yml
+
+    - name: "strimzi-run-stage : Get the Kafka CR"
+      kubernetes.core.k8s_info:
+        api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+        kind: Kafka
+        namespace: "{{ kafka_namespace }}"
+        name: "{{ kafka_cluster_name }}"
+      register: _stage_kafka
+    # Kafka 4.2 reads its logging configuration as log4j 2. A cluster created before this role used that format
+    # still has the log4j 1 ConfigMap, and its pods crash-loop on 4.2.0 ("No type attribute provided for component log4j").
+    # Kafka 4.0 and 4.1 started fine with the old ConfigMap, so it is only replaced from 4.2 onwards.
+    - name: "strimzi-run-stage : Make sure the Kafka logging configmap is in log4j 2 format"
+      kubernetes.core.k8s:
+        apply: yes
+        template: "templates/redhat/logging-configmap.yml.j2"
+      when: stage.kafka_version is version('4.2.0', '>=')
+
+    - name: "strimzi-run-stage : Move Kafka to {{ stage.kafka_version }}"
+      kubernetes.core.k8s:
+        api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+        kind: Kafka
+        namespace: "{{ kafka_namespace }}"
+        name: "{{ kafka_cluster_name }}"
+        merge_type: merge
+        definition:
+          spec:
+            kafka:
+              version: "{{ stage.kafka_version }}"
+      when: _stage_kafka.resources[0].spec.kafka.version is version(stage.kafka_version, '<')
+
+    - include_tasks: tasks/provider/redhat/wait-kafka-ready.yml
+      vars:
+        wait_operator_version: "{{ kafka_current_operator_version }}"
+        wait_kafka_version: "{{ stage.kafka_version if _stage_kafka.resources[0].spec.kafka.version is version(stage.kafka_version, '<') else _stage_kafka.resources[0].spec.kafka.version }}"

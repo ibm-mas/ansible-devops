@@ -27,6 +27,46 @@ kafka_cluster_name: "{{ lookup('env', 'KAFKA_CLUSTER_NAME') | default('maskafka'
 kafka_cluster_size: "{{ lookup('env', 'KAFKA_CLUSTER_SIZE') | default('small', true)  }}"
 kafka_storage_class: "{{ lookup('env', 'KAFKA_STORAGE_CLASS') }}"
 kafka_storage_size: "{{ lookup('env', 'KAFKA_STORAGE_SIZE') | default('100Gi', true) }}"
+# Controllers only store cluster metadata so they need far less storage than the brokers
+kafka_controller_storage_class: "{{ lookup('env', 'KAFKA_CONTROLLER_STORAGE_CLASS') }}"
+kafka_controller_storage_size: "{{ lookup('env', 'KAFKA_CONTROLLER_STORAGE_SIZE') | default('20Gi', true) }}"
+
+# Names of the KafkaNodePool resources. For an existing cluster these are replaced with the
+# names of the pools already in the cluster (see determine-node-pools.yml) so that re-applying
+# the cluster template never creates a second set of brokers
+kafka_broker_pool_name: "{{ kafka_cluster_name }}-broker"
+kafka_controller_pool_name: "{{ kafka_cluster_name }}-controller"
+kafka_broker_replicas: 3
+kafka_controller_replicas: 3
+kafka_broker_delete_claim: true
+kafka_controller_delete_claim: true
+# How long to wait (retries x 20s) for the Kafka cluster to be Ready after each operator/Kafka change
+kafka_ready_wait_retries: "{{ lookup('env', 'KAFKA_READY_WAIT_RETRIES') | default('270', true) | int }}"
+
+# Strimzi operator stages used by the upgrade action. An operator can only manage a narrow range of Kafka
+# versions, and OLM refuses to install an operator whose CRDs drop an API version that is still listed in
+# the storedVersions of the existing CRDs (v1beta2 is dropped by Strimzi 1.0). So an existing cluster is
+# moved through these stages in order, a stage is skipped when the installed operator is already at or
+# above it:
+#   operator    - first operator version of the stage
+#   channel     - OLM channel to subscribe to
+#   kafka_version - Kafka version the cluster is moved to once the operator is running
+#   prepare_v1  - make the custom resources ready for the v1 API before moving to this operator
+# The conversion of the custom resources to v1 and the CRD storage upgrade are run automatically, just
+# before the operator that drops v1beta2 is installed (see run-kafka-subscription-upgrade.yml)
+kafka_strimzi_upgrade_stages:
+  - {operator: "0.46.0", channel: "strimzi-0.46.x", kafka_version: "4.0.0"}
+  - {operator: "0.49.0", channel: "strimzi-0.49.x", kafka_version: "4.1.1", prepare_v1: true}
+  - {operator: "0.51.0", channel: "strimzi-0.51.x", kafka_version: "4.2.0"}
+
+# CRDs left on the cluster by an older Strimzi operator that the current (0.51.0) and target (1.x) operator bundles
+# no longer own: KafkaMirrorMaker, which only has v1beta2. They cannot be converted to v1, so they are excluded
+# from the "stores v1beta2" check. Whether OLM accepts strimzi-1.x with this CRD present is confirmed by the run.
+kafka_strimzi_legacy_crds:
+  - kafkamirrormakers.kafka.strimzi.io
+
+# ZooKeeper is no longer deployed. These are accepted (and ignored) so that existing pipelines
+# that still set them continue to work
 zookeeper_storage_class: "{{ lookup('env', 'ZOOKEEPER_STORAGE_CLASS') }}"
 zookeeper_storage_size: "{{ lookup('env', 'ZOOKEEPER_STORAGE_SIZE') | default('10Gi', true) }}"
 kafka_user_name: "{{ lookup('env', 'KAFKA_USER_NAME') | default('masuser', true)  }}"

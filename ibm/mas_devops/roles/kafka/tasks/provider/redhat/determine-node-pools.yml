@@ -1,0 +1,50 @@
+---
+# Discover the KafkaNodePool resources that already exist for the Kafka cluster so that
+# re-applying the cluster template reuses them, rather than creating a second set of
+# brokers (and PVCs) under a different pool name.
+#
+# Requires: kafka_api_version (see detect-kafka-api-version.yml)
+# Sets: kafka_broker_pool_name, kafka_controller_pool_name,
+#       kafka_broker_replicas, kafka_controller_replicas,
+#       kafka_broker_delete_claim, kafka_controller_delete_claim,
+#       kafka_storage_class/size and kafka_controller_storage_class/size (taken from the
+#       existing pools, because the storage class of a volume cannot be changed in place)
+
+- name: "determine-node-pools : Lookup existing node pools for {{ kafka_cluster_name }}"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: KafkaNodePool
+    namespace: "{{ kafka_namespace }}"
+    label_selectors:
+      - "strimzi.io/cluster={{ kafka_cluster_name }}"
+  register: _kafka_node_pools
+
+- name: "determine-node-pools : Find existing broker and controller pools"
+  set_fact:
+    _existing_broker_pools: "{{ _kafka_node_pools.resources | default([]) | selectattr('spec.roles', 'contains', 'broker') | list }}"
+    _existing_controller_pools: "{{ _kafka_node_pools.resources | default([]) | selectattr('spec.roles', 'contains', 'controller') | rejectattr('spec.roles', 'contains', 'broker') | list }}"
+
+- name: "determine-node-pools : Reuse the existing broker pool"
+  when: _existing_broker_pools | length > 0
+  set_fact:
+    kafka_broker_pool_name: "{{ _existing_broker_pools[0].metadata.name }}"
+    kafka_broker_replicas: "{{ _existing_broker_pools[0].spec.replicas }}"
+    kafka_broker_delete_claim: "{{ _existing_broker_pools[0].spec.storage.volumes[0].deleteClaim | default(false) }}"
+    kafka_storage_class: "{{ _existing_broker_pools[0].spec.storage.volumes[0].class | default(kafka_storage_class) }}"
+    kafka_storage_size: "{{ _existing_broker_pools[0].spec.storage.volumes[0].size | default(kafka_storage_size) }}"
+
+- name: "determine-node-pools : Reuse the existing controller pool"
+  when: _existing_controller_pools | length > 0
+  set_fact:
+    kafka_controller_pool_name: "{{ _existing_controller_pools[0].metadata.name }}"
+    kafka_controller_replicas: "{{ _existing_controller_pools[0].spec.replicas }}"
+    kafka_controller_delete_claim: "{{ _existing_controller_pools[0].spec.storage.volumes[0].deleteClaim | default(false) }}"
+    kafka_controller_storage_class: "{{ _existing_controller_pools[0].spec.storage.volumes[0].class | default(kafka_controller_storage_class) }}"
+    kafka_controller_storage_size: "{{ _existing_controller_pools[0].spec.storage.volumes[0].size | default(kafka_controller_storage_size) }}"
+
+- name: "determine-node-pools : Debug"
+  debug:
+    msg:
+      - "Broker pool .......................... {{ kafka_broker_pool_name }} ({{ kafka_broker_replicas }} replicas)"
+      - "Controller pool ...................... {{ kafka_controller_pool_name }} ({{ kafka_controller_replicas }} replicas)"
+      - "Existing pools reused ................. {{ _existing_broker_pools | length > 0 }}"

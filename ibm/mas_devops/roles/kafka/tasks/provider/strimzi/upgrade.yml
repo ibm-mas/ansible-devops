@@ -46,35 +46,28 @@
     - migration_needed is defined
     - migration_needed | bool
 
-- name: "Migration complete - operator upgrade skipped"
+- name: "Migration complete"
   debug:
-    msg:
-      - "=========================================="
-      - "ZooKeeper to KRaft migration completed!"
-      - "=========================================="
-      - ""
-      - "IMPORTANT: Operator upgrade was skipped because"
-      - "the migration just completed. The current operator"
-      - "version supports both ZooKeeper and KRaft modes."
-      - ""
-      - "To upgrade the operator to the latest version,"
-      - "run the upgrade again:"
-      - "  KAFKA_ACTION=upgrade"
-      - ""
-      - "The next run will detect the cluster is already"
-      - "in KRaft mode and proceed with operator upgrade."
-      - "=========================================="
+    msg: "ZooKeeper to KRaft migration completed. Continuing with the operator upgrade."
   when:
     - migration_needed is defined
     - migration_needed | bool
 
-- name: "Skip operator upgrade after migration"
-  meta: end_play
-  when:
-    - migration_needed is defined
-    - migration_needed | bool
+# Refresh the cluster state (a migration changes it), then take the operator through the stages
+- name: "Get the Kafka CR instance after any migration"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+  register: kafka_cluster_cr
 
-# To upgrade Strimzi, we'll reuse AMQ Streams upgrade code as essentially both use the same resources
-# Only run if migration was not needed
+- include_tasks: tasks/provider/redhat/strimzi-staged-upgrade.yml
+
+# The migration (if any) is done, so the final step must not stop after it
+- name: "Reset the migration flag"
+  set_fact:
+    migration_needed: false
+
+# Final step: move to the default channel and apply the requested Kafka version
 - include_tasks: tasks/provider/redhat/upgrade.yml
-  when: migration_needed is not defined or not migration_needed | bool

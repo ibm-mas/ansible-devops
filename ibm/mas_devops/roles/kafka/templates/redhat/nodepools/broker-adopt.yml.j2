@@ -1,0 +1,18 @@
+{# Node pool that adopts the brokers of an existing (ZooKeeper based) cluster. The replicas, #}
+{# storage and resources are copied from the existing Kafka CR, and the pool must be named "kafka" #}
+{# so that the existing pods and PVCs keep their names and their data is not orphaned. #}
+apiVersion: kafka.strimzi.io/{{ kafka_api_version }}
+kind: KafkaNodePool
+metadata:
+  name: {{ kafka_broker_pool_name }}
+  namespace: "{{ kafka_namespace }}"
+  labels:
+    strimzi.io/cluster: "{{ kafka_cluster_name }}"
+spec:
+  replicas: {{ kafka_cluster_cr.resources[0].spec.kafka.replicas }}
+  roles:
+    - broker
+  storage: {{ kafka_adopt_storage | to_json }}
+{% if kafka_cluster_cr.resources[0].spec.kafka.resources is defined %}
+  resources: {{ kafka_cluster_cr.resources[0].spec.kafka.resources | to_json }}
+{% endif %}

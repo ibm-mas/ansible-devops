@@ -1,12 +1,12 @@
 apiVersion: kafka.strimzi.io/{{ kafka_api_version }}
 kind: KafkaNodePool
 metadata:
-  name: {{ kafka_cluster_name }}-controller
+  name: {{ kafka_controller_pool_name }}
   namespace: "{{ kafka_namespace }}"
   labels:
     strimzi.io/cluster: "{{ kafka_cluster_name }}"
 spec:
-  replicas: 3
+  replicas: {{ kafka_controller_replicas }}
   roles:
     - controller
   resources:
@@ -21,20 +21,20 @@ spec:
     volumes:
       - id: 0
         type: persistent-claim
-        class: "{{ kafka_storage_class }}"
-        size: "{{ kafka_storage_size }}"
+        class: "{{ kafka_controller_storage_class }}"
+        size: "{{ kafka_controller_storage_size }}"
         kraftMetadata: shared
-        deleteClaim: true
+        deleteClaim: {{ kafka_controller_delete_claim | lower }}
 ---
 apiVersion: kafka.strimzi.io/{{ kafka_api_version }}
 kind: KafkaNodePool
 metadata:
-  name: {{ kafka_cluster_name }}-broker
+  name: {{ kafka_broker_pool_name }}
   namespace: "{{ kafka_namespace }}"
   labels:
     strimzi.io/cluster: "{{ kafka_cluster_name }}"
 spec:
-  replicas: 3
+  replicas: {{ kafka_broker_replicas }}
   roles:
     - broker
   resources:
@@ -52,7 +52,7 @@ spec:
         class: "{{ kafka_storage_class }}"
         size: "{{ kafka_storage_size }}"
         kraftMetadata: shared
-        deleteClaim: true
+        deleteClaim: {{ kafka_broker_delete_claim | lower }}
 ---
 apiVersion: kafka.strimzi.io/{{ kafka_api_version }}
 kind: Kafka
@@ -66,7 +66,6 @@ spec:
   # -------------------------------------------------------
   kafka:
     version: "{{ kafka_version }}"
-    metadataVersion: "{{ kafka_version }}"
     # Note: resources are now defined in KafkaNodePool, not here
     jvmOptions:
       -Xms: 6156m

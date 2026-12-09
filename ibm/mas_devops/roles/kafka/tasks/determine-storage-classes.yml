@@ -16,15 +16,15 @@
     that: kafka_storage_class is defined and kafka_storage_class != None and kafka_storage_class != ""
     fail_msg: "kafka_storage_class must be defined"
 
-- name: Default Zookeeper Storage for ROKS if not set by user
-  when: zookeeper_storage_class is not defined or zookeeper_storage_class == None or zookeeper_storage_class == ""
+- name: Default Kafka controller storage class to the Kafka storage class if not set by user
+  when: kafka_controller_storage_class is not defined or kafka_controller_storage_class == None or kafka_controller_storage_class == ""
   set_fact:
-    zookeeper_storage_class: "{{ defaultStorageClasses.rwo }}"
+    kafka_controller_storage_class: "{{ kafka_storage_class }}"
 
-- name: Assert that zookeeper storage class has been defined
-  assert:
-    that: zookeeper_storage_class is defined and zookeeper_storage_class != None and zookeeper_storage_class != ""
-    fail_msg: "zookeeper_storage_class must be defined"
+- name: Warn that the ZooKeeper storage settings are ignored
+  when: zookeeper_storage_class is defined and zookeeper_storage_class != None and zookeeper_storage_class != ""
+  debug:
+    msg: "ZOOKEEPER_STORAGE_CLASS is ignored. Kafka now runs in KRaft mode and no ZooKeeper is deployed."
 
 # 3. Debug storage class configuration
 # -----------------------------------------------------------------------------
@@ -32,4 +32,4 @@
   debug:
     msg:
       - "Storage class (kafka) .................. {{ kafka_storage_class }}"
-      - "Storage class (zookeeper) .............. {{ zookeeper_storage_class }}"
+      - "Storage class (controller) ............. {{ kafka_controller_storage_class }}"
