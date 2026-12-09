@@ -17,17 +17,73 @@
       - "Kafka Cluster Names ...................... {{ kafka_cluster_list.resources | map(attribute='metadata.name') }}"
       - "Kafka Cluster Namespace .................. {{ kafka_namespace }}"
       - "Kafka Cluster Versions ................... {{ kafka_cluster_list.resources | map(attribute='spec.kafka.version') }}"
-      - "Kafka Cluster Modes ...................... {{ kafka_cluster_list.resources | map(attribute='status.kafkaMetadataState') }}"
+      - "Kafka Cluster Modes ...................... {{ kafka_cluster_list.resources | map(attribute='status.kafkaMetadataState', default='') }}"
   when: kafka_cluster_list.resources is defined
 
 - name: "Get and set variables to store the lists"
   set_fact:
     kafkaCluster_names: "{{ kafka_cluster_list.resources | map(attribute='metadata.name') }}"
     kafkaCluster_versions: "{{ kafka_cluster_list.resources | map(attribute='spec.kafka.version') }}"
-    kafkaCluster_modes: "{{ kafka_cluster_list.resources | map(attribute='status.kafkaMetadataState') }}"
+    kafkaCluster_modes: "{{ kafka_cluster_list.resources | map(attribute='status.kafkaMetadataState', default='') }}"
   when: kafka_cluster_list.resources is defined
 
-# 3. Upgrade Subscription
+# The operator may have changed since the API version was last detected
+- include_tasks: tasks/provider/redhat/detect-kafka-api-version.yml
+
+# 3. Make sure OLM will accept the new operator
+# -----------------------------------------------------------------------------
+# Strimzi 1.0 removes the v1beta2 API. OLM refuses to install an operator whose CRDs drop a version that is
+# still listed in storedVersions of the existing CRDs, and by then the old operator would already have been
+# removed. So convert the custom resources to v1 and make v1 the storage version first, while the old
+# operator is still running.
+- name: "Lookup the Strimzi CRDs"
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+  register: _strimzi_crds
+  no_log: true
+
+# kafka_strimzi_legacy_crds are left over from older operators, are owned by no current operator and have no v1
+# version, so neither the conversion nor OLM's check on the new operator's CRDs applies to them
+- name: "Determine whether any Strimzi CRD still stores v1beta2"
+  set_fact:
+    kafka_crds_store_v1beta2: "{{ _strimzi_crds.resources | selectattr('spec.group', 'in', ['kafka.strimzi.io', 'core.strimzi.io']) | rejectattr('metadata.name', 'in', kafka_strimzi_legacy_crds) | selectattr('status.storedVersions', 'contains', 'v1beta2') | map(attribute='metadata.name') | list }}"
+
+- name: "Convert the custom resources to v1 and upgrade the CRD storage version"
+  when:
+    - kafka_provider == 'strimzi'
+    - kafka_crds_store_v1beta2 | length > 0
+    - kafka_api_version == 'v1'
+  block:
+    - name: "Convert all Strimzi custom resources to v1"
+      include_tasks: tasks/provider/redhat/strimzi-run-v1-conversion.yml
+      vars:
+        v1_conversion_command: convert-resource
+
+    - name: "Make v1 the CRD storage version"
+      include_tasks: tasks/provider/redhat/strimzi-run-v1-conversion.yml
+      vars:
+        v1_conversion_command: crd-upgrade
+
+- name: "Fail before the operator is removed if the new operator would be rejected by OLM"
+  when:
+    - kafka_provider == 'strimzi'
+    - kafka_default_channel in ['stable'] or kafka_default_channel is match('^strimzi-[1-9][0-9]*\\.')
+  block:
+    - name: "Lookup the Strimzi CRDs again"
+      kubernetes.core.k8s_info:
+        api_version: apiextensions.k8s.io/v1
+        kind: CustomResourceDefinition
+      register: _strimzi_crds_after
+      no_log: true
+
+    - name: "Assert that no Strimzi CRD stores v1beta2"
+      assert:
+        that: >-
+          _strimzi_crds_after.resources | selectattr('spec.group', 'in', ['kafka.strimzi.io', 'core.strimzi.io']) | rejectattr('metadata.name', 'in', kafka_strimzi_legacy_crds) | selectattr('status.storedVersions', 'contains', 'v1beta2') | list | length == 0
+        fail_msg: "The CRDs still store v1beta2, OLM would reject {{ kafka_default_channel }} and the running operator would be left removed. The operator has not been removed."
+
+# 4. Upgrade Subscription
 # -----------------------------------------------------------------------------
 - name: "Get the current subscription channel for kafka"
   kubernetes.core.k8s_info:
