@@ -209,6 +209,12 @@ Add your IP address to the Atlas API Access List before running this role:
 | [`atlas_aws_region`](#atlas_aws_region) | Conditional | None |
 | [`atlas_subnet_ids`](#atlas_subnet_ids) | No | `[]` |
 | [`atlas_rosa_cidr_ranges`](#atlas_rosa_cidr_ranges) | No | `[]` |
+| [`catalog_build_id`](#catalog_build_id) | Conditional | None |
+| [`atlas_aws_secret_name`](#atlas_aws_secret_name) | Conditional | None |
+| [`atlas_backup_s3_bucket`](#atlas_backup_s3_bucket) | Conditional | None |
+| [`atlas_backup_s3_region`](#atlas_backup_s3_region) | Conditional | None |
+| [`atlas_backup_retention_days`](#atlas_backup_retention_days) | No | `60` |
+| [`atlas_api_timeout`](#atlas_api_timeout) | No | `120` |
 | [`atlas_mongodb_host`](#atlas_mongodb_host) | Conditional | None |
 | [`atlas_mongodb_username`](#atlas_mongodb_username) | Conditional | None |
 | [`atlas_mongodb_password`](#atlas_mongodb_password) | Conditional | None |
@@ -261,7 +267,7 @@ Valid values by provider:
 - **community**: `install`, `uninstall`, `backup`, `backup-database`, `restore`, `restore-database`
 - **aws**: `install`, `uninstall`, `docdb_secret_rotate`, `destroy-data`
 - **ibm**: `install`, `uninstall`, `backup`, `restore`, `create-mongo-service-credentials`
-- **atlas**: `install`, `uninstall`, `restore`, `restore-database`
+- **atlas**: `install`, `uninstall`, `backup`, `restore`, `restore-database`
 
 Use `install` for initial deployment or updates, `uninstall` to remove the instance, `backup`/`restore` for backup operations (see [Backup and Restore Operations](#backup-and-restore-operations)), `docdb_secret_rotate` to rotate DocumentDB credentials (aws only), and `create-mongo-service-credentials` to generate service credentials (ibm only).
 
@@ -1493,7 +1499,7 @@ Enables private network connectivity between the AWS VPC and the Atlas cluster; 
 #### atlas_aws_region
 AWS region for the PrivateLink configuration, the Atlas credentials secret lookup, and the S3 audit export bucket — for example `US_EAST_1` or `us-east-1`.
 
-- **Optional** when `mongodb_provider=atlas` and configuring PrivateLink
+- **Optional** when `mongodb_provider=atlas` and configuring PrivateLink; **required** when [`atlas_aws_secret_name`](#atlas_aws_secret_name) is used
 - Environment Variable: `ATLAS_AWS_REGION`
 - Default: None
 
@@ -1517,9 +1523,71 @@ ROSA cluster CIDR ranges for the PrivateLink security group ingress rules — pr
 
 Required when PrivateLink is enabled; allows the ROSA cluster to reach the private endpoint.
 
-### Atlas Restore (Data Migration)
+### Atlas On-Demand Backup and Collection-Level Restore
 
-MongoDB Atlas provides a fully managed backup service with automated backups, point-in-time recovery, and easy restore capabilities through the Atlas console and API — **for normal backup and restore operations, use the Atlas managed backup service** (enabled by default with [`atlas_backup_enabled`](#atlas_backup_enabled)). The manual restore functionality documented here is intended for **data migration from AWS DocumentDB scenarios only**.
+The Atlas provider supports on-demand cloud backup snapshots and collection-level database restore for MAS instances.
+
+- **Backup** (`mongodb_action: backup`): triggers an on-demand snapshot in Atlas, polls until completion, and writes the snapshot metadata (snapshot ID, timestamps, MAS instance ID, cluster info) to an S3 bucket at `releases/<catalog_build_id>/mongo/mongo-backup.txt`.
+- **Restore** (`mongodb_action: restore-database` or `restore`): reads the backup metadata from S3 using [`catalog_build_id`](#catalog_build_id), discovers all databases present in the snapshot via the Atlas API, filters databases belonging to the target [`mas_instance_id`](#mas_instance_id) (matching `mas_<instance>_<app>` or `mas-<instance>-<app>`), and triggers an in-place collection-level restore (`OVERWRITE_EXISTING`).
+
+#### catalog_build_id
+Unique build or pipeline execution ID used to identify the backup metadata file in S3 (e.g. `build-12345`, `fvt-smoke-test-1`).
+
+- **Required** when `mongodb_provider=atlas` and `mongodb_action=backup|restore|restore-database`
+- Environment Variable: `CATALOG_BUILD_ID`
+- Default: None
+
+Identifies the build/test run and defines the S3 object path (`releases/{{ catalog_build_id }}/mongo/mongo-backup.txt`). During backup, snapshot metadata is uploaded to S3 under this ID; during restore, the metadata is retrieved from S3 using this ID. Must be a non-empty string.
+
+#### atlas_aws_secret_name
+Name of the AWS Secrets Manager secret containing the Atlas API credentials (e.g. `atlas-api-key`, `dev/atlas/credentials`) — must not start with `/`.
+
+- **Required** when `mongodb_provider=atlas` and `mongodb_action=backup|restore|restore-database` (unless `atlas_public_key` and `atlas_private_key` are provided directly)
+- Environment Variable: `ATLAS_AWS_SECRET_NAME`
+- Default: None
+
+The role looks up the secret using the `amazon.aws.aws_secret` plugin to extract `mongodb_atlas_api_pub_key` and `mongodb_atlas_api_pri_key`. Used together with [`atlas_aws_region`](#atlas_aws_region).
+
+#### atlas_backup_s3_bucket
+AWS S3 bucket name used to store and retrieve the Atlas backup metadata (e.g. `massaas-cos-saas-stable-as-s-dev-fra-backup`, `mref-backflow-test-bucket`).
+
+- **Required** when `mongodb_provider=atlas` and `mongodb_action=backup|restore|restore-database`
+- Environment Variable: `ATLAS_BACKUP_S3_BUCKET`
+- Default: None
+
+Target bucket for uploading (backup) and downloading (restore) the `mongo-backup.txt` metadata file.
+
+#### atlas_backup_s3_region
+AWS region where the backup S3 bucket is hosted (e.g. `us-east-1`, `eu-central-1`).
+
+- **Required** when `mongodb_provider=atlas` and `mongodb_action=backup|restore|restore-database`
+- Environment Variable: `ATLAS_BACKUP_S3_REGION`
+- Default: None
+
+Specifies the AWS region of the bucket named in [`atlas_backup_s3_bucket`](#atlas_backup_s3_bucket).
+
+#### atlas_backup_retention_days
+Retention period in days for the on-demand Atlas snapshot (e.g. `7`, `30`).
+
+- **Optional**
+- Environment Variable: `ATLAS_BACKUP_RETENTION_DAYS`
+- Default: `60`
+
+Controls how many days the on-demand snapshot is retained in MongoDB Atlas before it automatically expires.
+
+#### atlas_api_timeout
+Timeout in seconds for Atlas API HTTP requests (e.g. `120`, `300`).
+
+- **Optional**
+- Environment Variable: `ATLAS_API_TIMEOUT`
+- Default: `120`
+
+Sets the timeout for HTTP calls made to the Atlas v2 API endpoints.
+
+### [Deprecated] Legacy Mongodump Restore Functionality (Not in Active Use)
+
+!!! warning
+    This manual `mongodump` / `mongorestore` approach (`mongodump_restore-database.yml`) is **deprecated and no longer in active use** for MAS backup and restore workflows. The code remains in the repository for historical data migration purposes only. For all standard MAS operations, use the **Atlas On-Demand Backup and Collection-Level Restore** documented above.
 
 #### atlas_mongodb_host
 MongoDB Atlas cluster hostname for the restore connection (e.g. `cluster0.abc123.mongodb.net`).
@@ -1963,7 +2031,7 @@ Deploy a new MongoDB instance using configuration from a backup and restore data
     aws_region: "us-east-1"
 
     # Use existing project
-    atlas_project_id: "507f1f77bcf86cd799439011"
+    atlas_project_id: "XXXXXXXXXXX"
 
     # Cluster configuration
     atlas_cluster_name: "mas-dev-cluster"
@@ -2022,7 +2090,50 @@ Deploy a new MongoDB instance using configuration from a backup and restore data
     - ibm.mas_devops.mongodb
 ```
 
+### Backup (MongoDB Atlas)
+```yaml
+- hosts: localhost
+  any_errors_fatal: true
+  vars:
+    mongodb_provider: atlas
+    mongodb_action: backup
+    atlas_project_id: "XXXXXXXXXXX"
+    atlas_cluster_name: "mas-dev-cluster"
+    catalog_build_id: "build-12345"
+    mas_instance_id: "inst1"
+    atlas_aws_secret_name: "dev/atlas/credentials"
+    atlas_aws_region: "us-east-1"
+    atlas_backup_s3_bucket: "backup-bucket-name"
+    atlas_backup_s3_region: "us-east-1"
+    atlas_backup_retention_days: 60
+  roles:
+    - ibm.mas_devops.mongodb
+```
+
 ### Restore (MongoDB Atlas)
+```yaml
+- hosts: localhost
+  any_errors_fatal: true
+  vars:
+    mongodb_provider: atlas
+    mongodb_action: restore-database
+    atlas_project_id: "XXXXXXXXX"
+    atlas_cluster_name: "mas-dev-cluster"
+    catalog_build_id: "build-12345"
+    mas_instance_id: "inst1"
+    atlas_aws_secret_name: "dev/atlas/credentials"
+    atlas_aws_region: "us-east-1"
+    atlas_backup_s3_bucket: "backup-bucket-name"
+    atlas_backup_s3_region: "us-east-1"
+  roles:
+    - ibm.mas_devops.mongodb
+```
+
+### [Legacy / Deprecated] Mongodump Restore for Data Migration (MongoDB Atlas)
+
+!!! note
+    This playbook is for legacy data migration scenarios only and is not used for standard MAS backup/restore.
+
 ```yaml
 - hosts: localhost
   any_errors_fatal: true
@@ -2063,9 +2174,9 @@ This example demonstrates how to backup an AWS DocumentDB cluster. The backup cr
 **Command Line Example:**
 ```bash
 ansible-playbook ibm/mas_devops/playbooks/docdb_backup_simple.yml \
-  -e "docdb_cluster_name=massre-mas-cluster-8-mongo.cluster-cvwxreialrtj.us-east-1.docdb.amazonaws.com" \
-  -e "docdb_master_username=masinst_inst04" \
-  -e "docdb_master_password=fn9Uh5wZ4KsZy4OZ0OXx" \
+  -e "docdb_cluster_name=xxx.docdb.amazonaws.com" \
+  -e "docdb_master_username=xxx" \
+  -e "docdb_master_password=xxx" \
   -e "aws_region=us-east-1" \
   -e "mongodb_provider=aws" \
   -e "mongodb_action=backup-database" \
