@@ -1,4 +1,4 @@
-# This task installs IBM NamespaceScope operator which is needed for CPD 4.6/4.8 installs
+# This task installs IBM NamespaceScope operator which is needed for CPD OLM installs
 ---
 - name: Check if operator group is present in {{ cpd_operators_namespace }} already
   kubernetes.core.k8s_info:
@@ -24,6 +24,31 @@
       - "IBM Namespace Scope channel ..................... {{ namespace_scope_channel }}"
       - "Catalog source name ............................. {{ cpfs_catalog_source_name }}"
       - "Catalog source namespace ........................ {{ cpfs_catalog_source_namespace }}"
+
+# During upgrades the catalog sources have already been updated, so the zen and cpd-platform subscriptions may still
+# point at a channel the new catalogs no longer offer (e.g. v6.2 -> v6.4). OLM then reports ResolutionFailed for the
+# whole namespace and generates no InstallPlans, so the apply_subscription calls below would wait forever.
+# Move these subscriptions to the new channels first. The zen channel is derived from zen_cr_version (e.g. 6.4.0 -> v6.4)
+# -----------------------------------------------------------------------------------------------------------------
+- name: "Patch {{ cpd_subs_item.name }} subscription to new channel during upgrade"
+  when: is_cpd_upgrade | default(false)
+  kubernetes.core.k8s:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    name: "{{ cpd_subs_item.name }}"
+    namespace: "{{ cpd_operators_namespace }}"
+    definition:
+      spec:
+        channel: "{{ cpd_subs_item.channel }}"
+        source: "{{ cpd_subs_item.source }}"
+        sourceNamespace: "{{ cpd_operators_namespace }}"
+    apply: yes
+  loop:
+    - { name: ibm-zen-operator, channel: "v{{ zen_cr_version.split('.')[0] }}.{{ zen_cr_version.split('.')[1] }}", source: ibm-zen-operator-catalog }
+    - { name: cpd-platform-operator, channel: "{{ cpd_channel }}", source: cpd-platform }
+  loop_control:
+    loop_var: cpd_subs_item
+  ignore_errors: yes
 
 - name: "Install ibm-namespace-scope-operator subscription"
   ibm.mas_devops.apply_subscription:
