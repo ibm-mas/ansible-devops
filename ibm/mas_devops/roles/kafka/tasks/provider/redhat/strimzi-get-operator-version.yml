@@ -1,0 +1,25 @@
+---
+# Sets kafka_current_operator_version (and kafka_current_operator_csv) from the installed CSV
+- name: "strimzi-get-operator-version : Lookup the subscription"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_operator_name }}"
+  register: _opv_sub
+
+- name: "strimzi-get-operator-version : Lookup the installed CSV"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ _opv_sub.resources[0].status.installedCSV }}"
+  register: _opv_csv
+  when:
+    - _opv_sub.resources | length > 0
+    - _opv_sub.resources[0].status.installedCSV is defined
+
+- name: "strimzi-get-operator-version : Set kafka_current_operator_version"
+  set_fact:
+    kafka_current_operator_csv: "{{ _opv_csv.resources[0].metadata.name | default('') if _opv_csv.resources is defined and _opv_csv.resources | length > 0 else '' }}"
+    kafka_current_operator_version: "{{ _opv_csv.resources[0].spec.version | default('0.0.0') if _opv_csv.resources is defined and _opv_csv.resources | length > 0 else '0.0.0' }}"

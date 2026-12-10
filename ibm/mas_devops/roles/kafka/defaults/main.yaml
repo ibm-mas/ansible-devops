@@ -1,17 +1,18 @@
 ---
 kafka_provider: "{{ lookup('env', 'KAFKA_PROVIDER') | default('strimzi', true) }}"
 kafka_action: "{{ lookup('env', 'KAFKA_ACTION') | default('install', true) }}"
+kafka_allow_rollback: "{{ lookup('env', 'KAFKA_ALLOW_ROLLBACK') | default('false', true) | bool }}"
 
 # vars for red hat amq or strimzi
 amq_exists: false # initialize variable
 kafka_defaults:
   strimzi:
-    version: "3.9.0" # Supported versions for strimzi-cluster-operator.v0.45.0 are: ['3.8.0', '3.8.1', '3.9.0']
+    version: "4.3.2" # Supported versions for strimzi-cluster-operator.v0.45.0+ are: ['3.8.0', '3.8.1', '3.9.0', '4.0.0', '4.1.0', '4.2.0', '4.3.2']
     namespace: "strimzi"
     operator_name: "strimzi-kafka-operator"
     alias_name: "Strimzi"
   redhat:
-    version: "3.8.0"
+    version: "4.2.0" # Newest Kafka version supported by Red Hat AMQ Streams (Streams for Apache Kafka 3.2): 4.1.0 and 4.2.0
     namespace: "amq-streams"
     operator_name: "amq-streams"
     alias_name: "Red Hat AMQ Streams"
@@ -26,6 +27,48 @@ kafka_cluster_name: "{{ lookup('env', 'KAFKA_CLUSTER_NAME') | default('maskafka'
 kafka_cluster_size: "{{ lookup('env', 'KAFKA_CLUSTER_SIZE') | default('small', true)  }}"
 kafka_storage_class: "{{ lookup('env', 'KAFKA_STORAGE_CLASS') }}"
 kafka_storage_size: "{{ lookup('env', 'KAFKA_STORAGE_SIZE') | default('100Gi', true) }}"
+# Controllers only store cluster metadata so they need far less storage than the brokers
+kafka_controller_storage_class: "{{ lookup('env', 'KAFKA_CONTROLLER_STORAGE_CLASS') }}"
+kafka_controller_storage_size: "{{ lookup('env', 'KAFKA_CONTROLLER_STORAGE_SIZE') | default('20Gi', true) }}"
+
+# Names of the KafkaNodePool resources. For an existing cluster these are replaced with the
+# names of the pools already in the cluster (see determine-node-pools.yml) so that re-applying
+# the cluster template never creates a second set of brokers
+kafka_broker_pool_name: "{{ kafka_cluster_name }}-broker"
+kafka_controller_pool_name: "{{ kafka_cluster_name }}-controller"
+kafka_broker_replicas: 3
+kafka_controller_replicas: 3
+kafka_broker_delete_claim: true
+kafka_controller_delete_claim: true
+# How long to wait (retries x 20s) for the Kafka cluster to be Ready after each operator/Kafka change
+kafka_ready_wait_retries: "{{ lookup('env', 'KAFKA_READY_WAIT_RETRIES') | default('270', true) | int }}"
+
+# Strimzi operator stages used by the upgrade action. An operator can only manage a narrow range of Kafka
+# versions, and OLM refuses to install an operator whose CRDs drop an API version that is still listed in
+# the storedVersions of the existing CRDs (v1beta2 is dropped by Strimzi 1.0). So an existing cluster is
+# moved through these stages in order, a stage is skipped when the installed operator is already at or
+# above it:
+#   operator    - first operator version of the stage
+#   channel     - OLM channel to subscribe to
+#   kafka_version - Kafka version the cluster is moved to once the operator is running
+#   prepare_v1  - make the custom resources ready for the v1 API before moving to this operator
+# 0.46 is the only operator that runs Kafka 3.9.0 and 4.0.0, and 0.49 is the first that serves v1. From 0.49 the
+# role makes v1 the stored version of the CRDs and moves to the default channel, and the 1.x operator moves
+# Kafka from 4.0.0 straight to the requested version (tested 4.0.0 to 4.3.2), so 0.51 and Kafka 4.1.1 are not needed.
+# The CRD storage upgrade runs just before the operator that drops v1beta2 is installed (see
+# run-kafka-subscription-upgrade.yml)
+kafka_strimzi_upgrade_stages:
+  - {operator: "0.46.0", channel: "strimzi-0.46.x", kafka_version: "4.0.0"}
+  - {operator: "0.49.0", channel: "strimzi-0.49.x", kafka_version: "4.0.0", prepare_v1: true}
+
+# CRDs left on the cluster by an older Strimzi operator that the current (0.49.1) and target (1.x) operator bundles
+# no longer own: KafkaMirrorMaker, which only has v1beta2. They cannot be converted to v1, so they are excluded
+# from the "stores v1beta2" check. Whether OLM accepts strimzi-1.x with this CRD present is confirmed by the run.
+kafka_strimzi_legacy_crds:
+  - kafkamirrormakers.kafka.strimzi.io
+
+# ZooKeeper is no longer deployed. These are accepted (and ignored) so that existing pipelines
+# that still set them continue to work
 zookeeper_storage_class: "{{ lookup('env', 'ZOOKEEPER_STORAGE_CLASS') }}"
 zookeeper_storage_size: "{{ lookup('env', 'ZOOKEEPER_STORAGE_SIZE') | default('10Gi', true) }}"
 kafka_user_name: "{{ lookup('env', 'KAFKA_USER_NAME') | default('masuser', true)  }}"

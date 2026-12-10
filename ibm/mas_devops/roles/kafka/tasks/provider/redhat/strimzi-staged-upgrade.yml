@@ -1,0 +1,45 @@
+---
+# Take an existing KRaft cluster through the Strimzi operator stages (see kafka_strimzi_upgrade_stages)
+# until it is ready for the final move to the default channel, which is done by prepare-kafka-upgrade.yml
+- include_tasks: tasks/provider/redhat/strimzi-get-operator-version.yml
+
+# status.kafkaMetadataState is only populated once the operator has reconciled the cluster, so it is empty
+# right after an operator change. Fall back to the strimzi.io/kraft annotation (which the migration sets
+# and which is never removed) so that a transient empty status is not mistaken for a ZooKeeper cluster.
+- name: "strimzi-staged-upgrade : Assert that the cluster is in KRaft mode"
+  assert:
+    that:
+      - >-
+        (kafka_cluster_cr.resources[0].status.kafkaMetadataState | default('')) == 'KRaft'
+        or ((kafka_cluster_cr.resources[0].status.kafkaMetadataState | default('')) == ''
+        and (kafka_cluster_cr.resources[0].metadata.annotations['strimzi.io/kraft'] | default('')) == 'enabled')
+    fail_msg: "Kafka cluster {{ kafka_cluster_name }} is not in KRaft mode ({{ kafka_cluster_cr.resources[0].status.kafkaMetadataState | default('unknown') }}), it must be migrated before the operator can be upgraded"
+
+- name: "strimzi-staged-upgrade : Wait for the cluster to be Ready before any change is made"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+  register: _staged_ready
+  retries: "{{ kafka_ready_wait_retries }}"
+  delay: 20
+  until:
+    - (_staged_ready.resources[0].status.conditions | default([]) | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list | first | default('False')) == 'True'
+    - (_staged_ready.resources[0].status.observedGeneration | default(-1)) == _staged_ready.resources[0].metadata.generation
+    - (_staged_ready.resources[0].status.kafkaVersion | default('')) == _staged_ready.resources[0].spec.kafka.version
+  failed_when: false
+
+- name: "strimzi-staged-upgrade : Assert that the cluster is Ready before any change is made"
+  assert:
+    that:
+      - (_staged_ready.resources[0].status.conditions | default([]) | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list | first | default('False')) == 'True'
+    fail_msg: "Kafka cluster {{ kafka_cluster_name }} is not Ready. Fix it before upgrading the operator."
+
+# Each stage decides for itself whether it is needed (a "when" here would be inherited by every task it includes)
+- name: "strimzi-staged-upgrade : Run the stages"
+  include_tasks: tasks/provider/redhat/strimzi-run-stage.yml
+  loop: "{{ kafka_strimzi_upgrade_stages }}"
+  loop_control:
+    loop_var: stage
+    label: "{{ stage.channel }}"

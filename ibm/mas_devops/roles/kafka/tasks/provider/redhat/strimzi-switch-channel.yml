@@ -1,0 +1,73 @@
+---
+# Replace the operator with the head of another channel.
+# Required var: target_channel
+# The subscription and CSV are removed (the CRDs and the Kafka resources are left untouched) and the
+# subscription is re-created, because OLM does not reliably install the new CSV when only the channel
+# of an existing subscription is changed.
+- name: "strimzi-switch-channel : Lookup the package manifest"
+  kubernetes.core.k8s_info:
+    api_version: packages.operators.coreos.com/v1
+    kind: PackageManifest
+    name: "{{ kafka_operator_name }}"
+    namespace: openshift-marketplace
+  register: _sw_manifest
+
+- name: "strimzi-switch-channel : Assert that the channel exists in the catalog"
+  assert:
+    that: target_channel in (_sw_manifest.resources[0].status.channels | map(attribute='name') | list)
+    fail_msg: "Channel {{ target_channel }} was not found in the catalog for {{ kafka_operator_name }}. Nothing has been changed."
+
+- include_tasks: tasks/provider/redhat/strimzi-get-operator-version.yml
+
+- name: "strimzi-switch-channel : Delete the Kafka subscription"
+  kubernetes.core.k8s:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_operator_name }}"
+    state: absent
+
+- name: "strimzi-switch-channel : Delete the Kafka CSV"
+  kubernetes.core.k8s:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_current_operator_csv }}"
+    state: absent
+  when: kafka_current_operator_csv != ''
+
+- name: "strimzi-switch-channel : Wait for the old operator to be removed (up to 5 minutes)"
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "{{ kafka_namespace }}"
+    label_selectors:
+      - "operators.coreos.com/{{ kafka_operator_name }}.{{ kafka_namespace }}"
+  register: _sw_old
+  until: _sw_old.resources | length == 0
+  retries: 30
+  delay: 10
+
+- name: "strimzi-switch-channel : Subscribe to {{ target_channel }}"
+  ibm.mas_devops.apply_subscription:
+    namespace: "{{ kafka_namespace }}"
+    package_name: "{{ kafka_operator_name }}"
+    package_channel: "{{ target_channel }}"
+    catalog_source: "{{ _sw_manifest.resources[0].status.catalogSource }}"
+    catalog_source_namespace: "{{ _sw_manifest.resources[0].status.catalogSourceNamespace }}"
+
+- name: "strimzi-switch-channel : Wait for the new operator CSV to succeed (up to 10 minutes)"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_operator_name }}"
+  register: _sw_new_sub
+  until:
+    - _sw_new_sub.resources | length > 0
+    - _sw_new_sub.resources[0].status.installedCSV is defined
+    - _sw_new_sub.resources[0].status.state | default('') == 'AtLatestKnown'
+  retries: 60
+  delay: 10
+
+- include_tasks: tasks/provider/redhat/strimzi-get-operator-version.yml

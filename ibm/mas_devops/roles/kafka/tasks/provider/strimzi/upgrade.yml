@@ -1,3 +1,73 @@
 ---
-# To upgrade Strimzi, we'll reuse AMQ Streams upgrade code as essentially both use the same resources
+# Work out which kafka.strimzi.io API version the installed operator serves
+- include_tasks: tasks/provider/redhat/detect-kafka-api-version.yml
+
+# Check if the cluster is in ZooKeeper mode and a migration is needed
+- name: "Get the Kafka CR instance"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+  register: kafka_cluster_cr
+
+- name: "Fail if the Kafka API is not available"
+  fail:
+    msg: "The API kafka.strimzi.io/{{ kafka_api_version }} (kind Kafka) is not available in the cluster. Is the Strimzi operator installed in namespace '{{ kafka_namespace }}'?"
+  when:
+    - kafka_cluster_cr.api_found is defined
+    - not kafka_cluster_cr.api_found | bool
+
+- name: "Fail if Kafka CR is not found"
+  fail:
+    msg: "Kafka instance '{{ kafka_cluster_name }}' not found in namespace '{{ kafka_namespace }}'. Set KAFKA_CLUSTER_NAME to the name of your existing Kafka instance."
+  when: kafka_cluster_cr.resources | length == 0
+
+- name: "Check Kafka cluster metadata state"
+  set_fact:
+    kafka_metadata_state: "{{ kafka_cluster_cr.resources[0].status.kafkaMetadataState | default('Unknown', true) }}"
+  when: kafka_cluster_cr.resources | length > 0
+
+- name: "Debug Kafka metadata state"
+  debug:
+    msg: "Kafka cluster metadata state: {{ kafka_metadata_state }}"
+
+- name: "Set migration needed flag"
+  set_fact:
+    migration_needed: true
+  when:
+    - kafka_cluster_cr.resources | length > 0
+    - kafka_metadata_state is defined
+    - kafka_metadata_state == "ZooKeeper"
+
+- name: "Perform ZooKeeper to KRaft migration"
+  include_tasks: tasks/provider/redhat/migrate.yml
+  when:
+    - migration_needed is defined
+    - migration_needed | bool
+
+- name: "Migration complete"
+  debug:
+    msg: "ZooKeeper to KRaft migration completed. Continuing with the operator upgrade."
+  when:
+    - migration_needed is defined
+    - migration_needed | bool
+
+# Refresh the cluster state (a migration changes it), then take the operator through the stages
+- name: "Get the Kafka CR instance after any migration"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+  register: kafka_cluster_cr
+
+- include_tasks: tasks/provider/redhat/strimzi-staged-upgrade.yml
+
+# The migration (if any) is done, so the final step must not stop after it
+- name: "Reset the migration flag"
+  set_fact:
+    migration_needed: false
+
+# Final step: move to the default channel and apply the requested Kafka version
 - include_tasks: tasks/provider/redhat/upgrade.yml
