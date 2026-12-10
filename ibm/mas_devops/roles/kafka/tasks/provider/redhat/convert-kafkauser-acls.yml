@@ -1,0 +1,38 @@
+---
+# Rewrite the ACLs of every KafkaUser from the deprecated "operation" field to "operations".
+#
+# KafkaUsers created by earlier versions of this role use "operation: All". The kafkausers CRD of the newer
+# operators (Streams for Apache Kafka 3.2 / Strimzi 0.51+) requires "operations", and OLM refuses to install the
+# operator when an existing KafkaUser does not validate against the new schema ("updated validation is too
+# restrictive ... operations: Required value"), by which point the old operator has already been removed.
+# So this runs while the old operator is still in place, which accepts both fields.
+
+- name: "convert-kafkauser-acls : Lookup the KafkaUsers in {{ kafka_namespace }}"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: KafkaUser
+    namespace: "{{ kafka_namespace }}"
+  register: _kafkausers_lookup
+
+# A merge patch replaces a list as a whole, so the ACLs are rebuilt without the old "operation" key
+- name: "convert-kafkauser-acls : Rewrite the ACLs of the KafkaUsers that use the deprecated operation field"
+  kubernetes.core.k8s:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: KafkaUser
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ item.metadata.name }}"
+    merge_type: merge
+    definition:
+      spec:
+        authorization:
+          acls: "{{ _converted_acls }}"
+  vars:
+    _converted_acls: >-
+      {% set ns = namespace(acls=[]) %}{% for acl in item.spec.authorization.acls %}{% set new = {} %}{% for key, value in acl.items() %}{% if key != 'operation' %}{% set _ = new.update({key: value}) %}{% endif %}{% endfor %}{% if acl.operation is defined %}{% set _ = new.update({'operations': [acl.operation]}) %}{% endif %}{% set ns.acls = ns.acls + [new] %}{% endfor %}{{ ns.acls }}
+  loop: "{{ _kafkausers_lookup.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  when:
+    - item.spec.authorization is defined
+    - item.spec.authorization.acls is defined
+    - item.spec.authorization.acls | selectattr('operation', 'defined') | list | length > 0
