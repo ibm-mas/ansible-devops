@@ -23,7 +23,7 @@ session, not yet committed.
    resources, and the `upgrade` action migrates existing ZooKeeper clusters to KRaft.
 3. Strimzi operators can only manage a narrow range of Kafka versions, and Strimzi 1.0 drops the
    `v1beta2` API. An existing cluster therefore cannot jump from operator 0.45 / Kafka 3.9.0 straight to
-   the latest operator / Kafka 4.3.2. It has to be moved in stages (section 5).
+   the latest operator / Kafka 4.3.2. It has to be moved in stages (section 5): operators 0.46 and 0.49, then 1.x.
 
 ### Facts verified against the catalog and upstream (not from memory)
 
@@ -106,7 +106,7 @@ All paths below are relative to `ibm/mas_devops/roles/kafka/`.
 | `kafka_broker_pool_name`, `kafka_controller_pool_name` | New. `<cluster>-broker` and `<cluster>-controller`. [uncommitted] | Pool names are now variables, so an existing cluster's pools can be reused instead of creating new ones. Overridden by `determine-node-pools.yml`. |
 | `kafka_broker_replicas`, `kafka_controller_replicas` | New. `3`. [uncommitted] | Same reason, replicas come from the existing pool when there is one. |
 | `kafka_broker_delete_claim`, `kafka_controller_delete_claim` | New. `true`. [uncommitted] | Same reason. Existing pools keep their own value. Fresh installs keep the old behaviour. |
-| `kafka_strimzi_upgrade_stages` | New list of three stages. [uncommitted] | The operator stage table, see section 5. |
+| `kafka_strimzi_upgrade_stages` | New list of two stages. [uncommitted] | The operator stage table, see section 5. |
 | comment above `zookeeper_storage_*` | Variables kept, comment says they are ignored. [uncommitted] | Existing pipelines and Tekton params still set them. Removing them would break those. |
 
 ---
@@ -228,15 +228,21 @@ so the user had to run the upgrade twice and the second run jumped straight to t
 | Stage | Operator channel | Kafka moved to | Extra |
 |---|---|---|---|
 | 1 | `strimzi-0.46.x` | `4.0.0` | |
-| 2 | `strimzi-0.49.x` | `4.1.1` | `prepare_v1: true` runs `strimzi-prepare-v1.yml` first |
-| 3 | `strimzi-0.51.x` | `4.2.0` | |
+| 2 | `strimzi-0.49.x` | `4.0.0` (already there, so Kafka is not moved) | `prepare_v1: true` runs `strimzi-prepare-v1.yml` first |
 | final | default channel (`strimzi-1.x`) | `KAFKA_VERSION` (4.3.2) | CRD conversion, then guard, then switch |
 
 A stage is skipped when the installed operator is already at or above `stage.operator` (compared with
 `version()`). **0.47/0.48 are skipped on purpose**, both operators support Kafka 4.0/4.1 so 0.46 to 0.49 is
 a valid OLM path (the catalog channels list every earlier entry, `replaces` is empty).
-**Not verified:** that `kafka_version` values in the table are the right ones to move Kafka to. 4.0.0, 4.1.1
-and 4.2.0 come from the upstream `kafka-versions.yaml` lists above.
+
+**The 0.51 stage and the Kafka 4.1.1 and 4.2.0 steps were removed.** They were tested by hand and are not needed:
+- 0.46.1 is the only operator that supports both Kafka 3.9.0 and 4.0.0, and 0.49 is the first that serves `v1`,
+  so neither stage can be skipped.
+- On `strimzi-1.x` (1.3.2) the operator reports `UnsupportedKafkaVersionException` for Kafka 4.0.0 until
+  `spec.kafka.version` is patched. A single patch from 4.0.0 to 4.3.2 then worked and the cluster went Ready, with
+  the offsets and the message checksum unchanged. The role does this in its final step.
+- A direct jump from 0.45.1 to `strimzi-1.x` fails in OLM (`new CRD removes version v1beta2 that is listed as a
+  stored version`), so the 0.46 and 0.49 stages and the conversion to `v1` storage stay.
 
 ### New helper files [uncommitted]
 | File | Purpose |
@@ -247,7 +253,7 @@ and 4.2.0 come from the upstream `kafka-versions.yaml` lists above.
 | `strimzi-switch-channel.yml` | Asserts the channel exists in the catalog, deletes the subscription and CSV, waits for the old deployment to go, applies the new subscription with `apply_subscription` (which honours `OLM_APPROVAL_MODE`), waits for `AtLatestKnown`. CRDs and `Kafka` resources are never touched. |
 | `wait-kafka-ready.yml` | Waits for `Ready=True`, `observedGeneration == generation`, and optionally for `operatorLastSuccessfulVersion` and `kafkaVersion` to reach the expected values. `kafka_ready_wait_retries` x 20s (default 270, so 90 minutes, `KAFKA_READY_WAIT_RETRIES`). |
 | `strimzi-prepare-v1.yml` | Before moving to 0.49: converts KafkaUser ACL `operation` to `operations`, copies `spec.kafka.resources` onto broker pools that have none, removes `spec.kafka.resources` from the `Kafka` CR, waits for Ready. Based on the 0.49.1 docs (`ref-kafka-v1-changes.adoc`). |
-| `strimzi-run-v1-conversion.yml` and `templates/redhat/v1-api-conversion.yml.j2` | Runs the Strimzi `v1-api-conversion.sh` tool (`convert-resource`, then `crd-upgrade`) as a Job using the running operator's image, with a service account and cluster role that are removed afterwards. **Not yet run on a cluster.** The role's rules and command line are from the 0.49.1 docs. |
+| `strimzi-run-v1-conversion.yml` and `templates/redhat/v1-api-conversion.yml.j2` | Runs the Strimzi `v1-api-conversion.sh` tool (`convert-resource`, then `crd-upgrade`) as a Job using the running operator's image, with a service account and cluster role that are removed afterwards. **Run on a cluster, passed** (full ZooKeeper upgrade, see section 10). It still creates a ClusterRole and ClusterRoleBinding, which the product does not allow. |
 
 ### `tasks/provider/redhat/run-kafka-subscription-upgrade.yml`
 Branch version [branch]: lists Kafka clusters, deletes the subscription and the CSV, waits, then includes
@@ -443,10 +449,20 @@ Recorded at the end of this session so you know what was changed by hand:
       ConfigMap was replaced.
     - Node image pulls took 5 to 10 minutes per pod on the test cluster, so a stage takes 30 to 60 minutes.
       The default wait was raised from 40 to 90 minutes.
-    - **Still open:** the final hop to `strimzi-1.x`. All Strimzi CRDs still store `v1beta2` after the 0.51 stage.
-      The `v1-api-conversion.yml.j2` template creates a ClusterRole and ClusterRoleBinding, which the product
-      does not allow, so that step has to be reworked (namespaced Role for `convert-resource`; `crd-upgrade`
-      needs a cluster-scoped permission or an admin).
+    - **Tested end to end:** a ZooKeeper cluster built with the `master` role (operator 0.45.1, Kafka 3.9.0, 900
+      messages), then the role's `upgrade` on this branch. 272 tasks, 0 failed. It migrated to KRaft, went through 0.46.1
+      (Kafka 4.0.0) and 0.49.1, converted the custom resources to `v1`, made `v1` the stored version, moved to
+      `strimzi-1.x` (1.3.2) and Kafka 4.3.2. Result: Ready, no ZooKeeper pods, `storedVersions` is `["v1"]`, the
+      offsets and the message checksum are unchanged.
+    - **Manual tests that led to the stage change:** a direct jump from 0.45.1 to `strimzi-1.x` is rejected by OLM
+      because the CRDs store `v1beta2`. The Strimzi conversion tool cannot run inside the operator pod, because the
+      operator's service account has no access to CRDs. 1.3.2 accepts a patch from Kafka 4.0.0 straight to 4.3.2,
+      so the 0.51 stage is not needed.
+    - **Still open:** the `v1-api-conversion.yml.j2` template creates a ClusterRole and ClusterRoleBinding, which the
+      product does not allow. Doing the conversion with Ansible tasks was tested by hand with `oc` only
+      (`storage` flag on the CRDs, re-saving the objects, and `storedVersions` through the status subresource). It
+      needs `update` on the 10 CRDs and on their `status`, and `patch` on the custom resources, which the
+      pipeline account does not have.
 
 ---
 
