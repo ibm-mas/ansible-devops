@@ -232,6 +232,12 @@
 
 # 14. Lookup details
 # -----------------------------------------------------------------------------
+# The cluster can still report Ready from before the operator picked up the change, so first wait until the
+# operator has reconciled the generation just applied and the cluster runs the Kafka version asked for
+- include_tasks: tasks/provider/redhat/wait-kafka-ready.yml
+  vars:
+    wait_kafka_version: "{{ kafka_version }}"
+
 # We have seen instances where the Kafka cluster is reported as Ready but
 # the necessary fields in the status resource are not set yet so we retry until
 # the expected fields are set as well

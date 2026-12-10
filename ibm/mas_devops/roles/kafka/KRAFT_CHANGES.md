@@ -100,7 +100,7 @@ All paths below are relative to `ibm/mas_devops/roles/kafka/`.
 |---|---|---|
 | `kafka_allow_rollback` | New. Reads `KAFKA_ALLOW_ROLLBACK`, default `false`. [branch] | Gate for the AMQ Streams operator rollback. Strimzi does not use it. |
 | `kafka_defaults.strimzi.version` | `3.9.0` to `4.3.2`. [branch] | New default Kafka version. Only valid for a fresh install or after the staged upgrade. |
-| `kafka_defaults.redhat.version` | `3.8.0` to `4.3.2`. [branch] | Same, for AMQ Streams. Whether AMQ Streams supports 4.3.2 was not verified. |
+| `kafka_defaults.redhat.version` | `3.8.0` to `4.2.0`. | AMQ Streams (Streams for Apache Kafka 3.2) supports Kafka 4.1.0 and 4.2.0 only. |
 | `kafka_controller_storage_class` | New. Reads `KAFKA_CONTROLLER_STORAGE_CLASS`. [uncommitted] | Controllers only store metadata. They can use a different class from brokers. Defaults to the broker class in `determine-storage-classes.yml`. |
 | `kafka_controller_storage_size` | New. Reads `KAFKA_CONTROLLER_STORAGE_SIZE`, default `20Gi`. [uncommitted] | The branch gave controllers the broker size (100Gi by default), which is wasteful. |
 | `kafka_broker_pool_name`, `kafka_controller_pool_name` | New. `<cluster>-broker` and `<cluster>-controller`. [uncommitted] | Pool names are now variables, so an existing cluster's pools can be reused instead of creating new ones. Overridden by `determine-node-pools.yml`. |
@@ -270,12 +270,43 @@ Added this session [uncommitted], inserted before the subscription is deleted:
 - `prepare-kafka-upgrade.yml`: if the subscription is already on the default channel, and the cluster is
   `KRaft` and `Ready`, ends the play ("no action required"). Otherwise runs the subscription upgrade.
 
-### `rollback-operator.yml` and `upgrade-operator-after-rollback.yml` [branch]
-AMQ Streams path for "3.x operator, ZooKeeper cluster": rolls the subscription back to `amq-streams-2.9.x`,
-migrates, then goes back to the original channel. Only `kafka_api_version` detection was added this
-session. **Not tested here.** `upgrade-operator-after-rollback.yml` still patches `version` and
-`metadataVersion` together to the full Kafka version, which has the same invalid-`metadataVersion` problem I fixed in
-the templates. It should be fixed the same way.
+### AMQ Streams upgrade flow [branch]
+AMQ Streams ships Kafka 4.1 and 4.2 only (operator 3.2.x, channels `stable`, `amq-streams-3.2.x`), so the
+default Kafka version for `redhat` is `4.2.0` (the Strimzi staged upgrade does not apply). The 2.9.x operator is the
+last one that can run the ZooKeeper to KRaft migration: a 3.2.x operator reports
+`supports only KRaft-based Apache Kafka clusters` for a ZooKeeper cluster.
+
+Flow of `upgrade` for AMQ Streams:
+1. The migration runs on the `amq-streams-2.9.x` operator (`migrate.yml`). If the cluster is on a 3.x operator
+   and `KAFKA_ALLOW_ROLLBACK=true`, `rollback-operator.yml` first moves the subscription back to 2.9.x.
+2. `convert-kafkauser-acls.yml` (new) rewrites the `KafkaUser` ACLs from `operation` to `operations`. The
+   `kafkausers` CRD of the 3.2.x operator requires `operations`, and without this OLM fails the install plan
+   (`updated validation is too restrictive ... operations: Required value`) after the old operator is gone.
+3. The subscription moves to the default channel. After a rollback this is done by
+   `upgrade-operator-after-rollback.yml`. Otherwise `prepare-kafka-upgrade.yml` runs after the migration, so
+   there is no longer a "run the upgrade again" step.
+4. The `kafka-logging-config` ConfigMap is rewritten as Log4j 2 (Kafka 4.2 crash-loops with
+   `No type attribute provided for component log4j` on the Log4j 1 format).
+5. Only `spec.kafka.version` is patched. `metadataVersion` is left to the operator (the old patch set it to the
+   plain Kafka version, which is not a valid metadata version). The role then waits with `wait-kafka-ready.yml`.
+
+No staged versions are needed: the 3.2.x operator accepts a patch from 3.9.0 straight to 4.2.0 on a KRaft
+cluster in practice (tested 3.9.0 to 4.1.0 to 4.2.0 by hand, and 3.9.0 to 4.2.0 through the role).
+
+`prepare-kafka-upgrade.yml` now only exits early when the subscription is on the default channel and the cluster is
+KRaft, Ready **and** on `KAFKA_VERSION`. When the channel matches but the Kafka version does not, it runs
+`install-kafka.yml`. `install-kafka.yml` also waits (`wait-kafka-ready.yml`) for the operator to reconcile the
+generation it applied before it reads the listener status.
+
+Tested live for AMQ (a Kafka 3.9.0 ZooKeeper cluster built with the `master` role on `amq-streams-2.9.x`, 900 test
+messages): the ZooKeeper to KRaft migration, then the move to `stable` and Kafka 4.2.0, both through the role, with
+the offsets and the message checksum unchanged afterwards. A repeat `upgrade` on the finished cluster changed
+nothing (`changed=0`). The migration and the move to 4.2.0 happened in two runs, because the first run stopped at
+the OLM failure that `convert-kafkauser-acls.yml` now prevents, so migration plus move in one single run was not
+tested. A fresh AMQ install through the new role was not tested either.
+
+Not verified for AMQ: the staged v1beta2 to v1 conversion (the 3.2.2 CRDs still serve and store `v1beta2`, and a
+later AMQ release that drops it would need the conversion that only the Strimzi path runs).
 
 ---
 
@@ -341,7 +372,7 @@ or the final step of an upgrade, cannot create a second set of brokers.
 
 | File | Change | Why / risk |
 |---|---|---|
-| `python/src/mas/cli/install/settings/kafkaSettings.py` | Default Kafka version prompt `3.9.0` to `4.3.2` (strimzi) and `3.8.0` to `4.3.2` (amq-streams). | Matches the role defaults. |
+| `python/src/mas/cli/install/settings/kafkaSettings.py` | Default Kafka version prompt `3.9.0` to `4.3.2` (strimzi) and `3.8.0` to `4.2.0` (amq-streams). | Matches the role defaults. |
 | `python/src/mas/cli/update/app.py` | `detectKafka` queries `kafka.strimzi.io/v1` instead of `v1beta2`. | **Bug on operators that serve only `v1beta2`**, the lookup finds nothing. Needs the same fallback as the role. |
 | `python/src/mas/cli/must_gather/dependencies/kafka.py` | Collects `Kafka` and `KafkaUser` as `v1`. | Same risk on older operators. |
 | `image/cli/app-root/src/finalizer.py` | `getKafkaVersion` tries `v1` then `v1beta2`, and tries cluster name `<id>-kfk` then `mas-<id>-system`. | The only place with a proper fallback. |
@@ -392,9 +423,8 @@ Recorded at the end of this session so you know what was changed by hand:
    times out after `kafka_ready_wait_retries` x 20s.
 4. The `kafka_version` stage values, `kraftMetadata: shared` on old operators and the Log4j 2 ConfigMap on
    3.x Kafka are unverified (sections 3 and 5).
-5. `upgrade-operator-after-rollback.yml` still sets `metadataVersion` to the full Kafka version (section 5).
-6. AMQ Streams: its supported versions, channel names (`amq-streams-2.9.x`) and KRaft support timeline were
-   never checked.
+5. AMQ Streams has no conversion to the `v1` API (see section 5), and the install-plan approval is Automatic.
+6. The AMQ `masuser` ACL rewrite only touches `KafkaUser` resources in the Kafka namespace.
 7. No automated tests. Only parse checks (`yaml`, Jinja), `ansible-playbook --syntax-check` for install and
    upgrade on both providers, a render test of `broker-adopt.yml.j2`, and one live partial run.
 8. CLI gaps are listed at the end of section 8.
