@@ -16,6 +16,7 @@ This role validates if a given AI SERVICE installation is ready to be upgraded t
 | [`aiservice_upgrade_dryrun`](#aiservice_upgrade_dryrun) | No | `false` |
 | [`aiservice_llm_provider`](#aiservice_llm_provider) | No | None |
 | [`aiservice_llm_api_format`](#aiservice_llm_api_format) | No | None |
+| [`aiservice_watsonxai_url`](#aiservice_watsonxai_url) | No | None |
 | [`aiservice_llm_model_id`](#aiservice_llm_model_id) | No | None |
 | [`aiservice_llm_client_id`](#aiservice_llm_client_id) | No | None |
 | [`aiservice_llm_client_secret`](#aiservice_llm_client_secret) | No | None |
@@ -79,6 +80,13 @@ API format written to the `llm_api_format` key, for example `openai`.
 - **Optional**
 - Environment Variable: `AISERVICE_LLM_API_FORMAT`
 - Default: None
+
+#### aiservice_watsonxai_url
+Base URL of the new LLM provider, written to the existing `wx_url` key. Set it when switching away from watsonx.ai, since the old URL points at watsonx.ai.
+
+- **Optional**
+- Environment Variable: `AISERVICE_WATSONXAI_URL`
+- Default: None (the existing `wx_url` is kept)
 
 #### aiservice_llm_model_id
 Model identifier written to the `llm_model_id` key.
