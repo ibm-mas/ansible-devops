@@ -83,6 +83,12 @@
           _strimzi_crds_after.resources | selectattr('spec.group', 'in', ['kafka.strimzi.io', 'core.strimzi.io']) | rejectattr('metadata.name', 'in', kafka_strimzi_legacy_crds) | selectattr('status.storedVersions', 'contains', 'v1beta2') | list | length == 0
         fail_msg: "The CRDs still store v1beta2, OLM would reject {{ kafka_default_channel }} and the running operator would be left removed. The operator has not been removed."
 
+# The kafkausers CRD of the newer AMQ Streams operator requires ACL "operations" and OLM rejects the install
+# plan when an existing KafkaUser still uses "operation", so rewrite them while the old operator is running
+- name: "Rewrite the KafkaUser ACLs to the operations field"
+  include_tasks: tasks/provider/redhat/convert-kafkauser-acls.yml
+  when: kafka_provider == 'redhat'
+
 # 4. Upgrade Subscription
 # -----------------------------------------------------------------------------
 - name: "Get the current subscription channel for kafka"

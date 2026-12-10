@@ -22,6 +22,11 @@
       - "This will install the latest KRaft-compatible operator."
       - "=========================================="
 
+# The kafkausers CRD of the newer operator requires ACL "operations", so rewrite any KafkaUser that still uses
+# "operation" while the 2.x operator is running, otherwise OLM rejects the install plan
+- name: "Post-Migration Upgrade: Rewrite the KafkaUser ACLs to the operations field"
+  include_tasks: tasks/provider/redhat/convert-kafkauser-acls.yml
+
 - name: "Post-Migration Upgrade: Change subscription back to original channel"
   kubernetes.core.k8s:
     api_version: operators.coreos.com/v1alpha1
@@ -116,6 +121,15 @@
       - "Target Kafka version: {{ kafka_version }}"
       - "Version update needed: {{ current_kafka_version != kafka_version }}"
 
+# Kafka 4.2 reads its logging configuration as log4j 2. A cluster created before this role used that format
+# still has the log4j 1 ConfigMap, and its pods crash-loop on 4.2.0 ("No type attribute provided for component log4j").
+- name: "Post-Migration Upgrade: Make sure the Kafka logging configmap is in log4j 2 format"
+  kubernetes.core.k8s:
+    apply: yes
+    template: "templates/redhat/logging-configmap.yml.j2"
+  when: kafka_version is version('4.2.0', '>=')
+
+# Only spec.kafka.version is set, the metadata version is left to the operator
 - name: "Post-Migration Upgrade: Update Kafka version if needed"
   kubernetes.core.k8s:
     api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
@@ -126,45 +140,17 @@
       spec:
         kafka:
           version: "{{ kafka_version }}"
-          metadataVersion: "{{ kafka_version }}"
     state: patched
   when: current_kafka_version != kafka_version
 
-- name: "Post-Migration Upgrade: Wait for version update to complete (up to 10 minutes)"
-  kubernetes.core.k8s_info:
-    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
-    kind: Kafka
-    namespace: "{{ kafka_namespace }}"
-    name: "{{ kafka_cluster_name }}"
-  register: kafka_version_check
-  until:
-    - kafka_version_check.resources | length > 0
-    - kafka_version_check.resources[0].spec.kafka.version == kafka_version
-    - kafka_version_check.resources[0].status.conditions | selectattr('type', 'equalto', 'Ready') | list | length > 0
-    - (kafka_version_check.resources[0].status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first) == 'True'
-  retries: 60
-  delay: 10
-  when: current_kafka_version != kafka_version
-
-- name: "Post-Migration Upgrade: Final cluster reconciliation check (up to 10 minutes)"
-  kubernetes.core.k8s_info:
-    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
-    kind: Kafka
-    namespace: "{{ kafka_namespace }}"
-    name: "{{ kafka_cluster_name }}"
-  register: kafka_final_check
-  until:
-    - kafka_final_check.resources | length > 0
-    - kafka_final_check.resources[0].spec.kafka.version == kafka_version
-    - kafka_final_check.resources[0].status.conditions | selectattr('type', 'equalto', 'Ready') | list | length > 0
-    - (kafka_final_check.resources[0].status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first) == 'True'
-  retries: 60
-  delay: 10
+- include_tasks: tasks/provider/redhat/wait-kafka-ready.yml
+  vars:
+    wait_kafka_version: "{{ kafka_version }}"
 
 - name: "Post-Migration Upgrade: Get final state"
   set_fact:
-    final_metadata_state: "{{ kafka_final_check.resources[0].status.kafkaMetadataState }}"
-    final_kafka_version: "{{ kafka_final_check.resources[0].spec.kafka.version }}"
+    final_metadata_state: "{{ _kafka_wait.resources[0].status.kafkaMetadataState }}"
+    final_kafka_version: "{{ _kafka_wait.resources[0].spec.kafka.version }}"
 
 - name: "Post-Migration Upgrade: Upgrade complete"
   debug:
