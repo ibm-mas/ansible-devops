@@ -153,7 +153,7 @@
     - operator_was_rolled_back is defined
     - operator_was_rolled_back | bool
 
-- name: "Migration complete - operator upgrade handled"
+- name: "Migration complete"
   debug:
     msg: |
       ==========================================
@@ -166,32 +166,18 @@
         - Performed migration
         - Upgraded back to: {{ original_operator_channel }}
       {% else %}
-      IMPORTANT: Operator upgrade was skipped because
-      the migration just completed. The current operator
-      version supports both ZooKeeper and KRaft modes.
-
-      To upgrade the operator to the latest version,
-      run the upgrade again:
-        KAFKA_ACTION=upgrade
-
-      The next run will detect the cluster is already
-      in KRaft mode and proceed with operator upgrade.
+      The operator that ran the migration is moved to the
+      default channel and Kafka to {{ kafka_version }} next.
       {% endif %}
       ==========================================
   when:
     - migration_needed is defined
     - migration_needed | bool
 
-- name: "Skip operator upgrade after migration (unless already upgraded)"
-  meta: end_play
-  when:
-    - migration_needed is defined
-    - migration_needed | bool
-    - operator_was_rolled_back is not defined or not operator_was_rolled_back | bool
-
-# 5. If Kafka namespace exists and no migration was needed, prepare for operator upgrade
+# 6. Move the operator to the default channel and Kafka to the target version. This also follows a
+# migration that did not need a rollback, because the operator that ran it is still on a 2.x channel.
 # -------------------------------------------------------------------------
 - include_tasks: tasks/provider/redhat/prepare-kafka-upgrade.yml
   when:
     - found_kafka_namespace
-    - (migration_needed is not defined or not migration_needed | bool)
+    - (migration_needed is not defined or not migration_needed | bool or operator_was_rolled_back is not defined or not operator_was_rolled_back | bool)
