@@ -103,7 +103,7 @@ All paths below are relative to `ibm/mas_devops/roles/kafka/`.
 | `kafka_defaults.redhat.version` | `3.8.0` to `4.2.0`. | AMQ Streams (Streams for Apache Kafka 3.2) supports Kafka 4.1.0 and 4.2.0 only. |
 | `kafka_controller_storage_class` | New. Reads `KAFKA_CONTROLLER_STORAGE_CLASS`. [uncommitted] | Controllers only store metadata. They can use a different class from brokers. Defaults to the broker class in `determine-storage-classes.yml`. |
 | `kafka_controller_storage_size` | New. Reads `KAFKA_CONTROLLER_STORAGE_SIZE`, default `20Gi`. [uncommitted] | The branch gave controllers the broker size (100Gi by default), which is wasteful. |
-| `kafka_broker_pool_name`, `kafka_controller_pool_name` | New. `<cluster>-broker` and `<cluster>-controller`. [uncommitted] | Pool names are now variables, so an existing cluster's pools can be reused instead of creating new ones. Overridden by `determine-node-pools.yml`. |
+| `kafka_broker_pool_name`, `kafka_controller_pool_name` | New. `kafka` and `controller`. | Pool names are now variables, so an existing cluster's pools can be reused instead of creating new ones. Strimzi names pods `<cluster>-<pool>-<id>`, so a fresh install gets `<cluster>-kafka-N` and `<cluster>-controller-N` (no repeated cluster name). Overridden by `determine-node-pools.yml`. |
 | `kafka_broker_replicas`, `kafka_controller_replicas` | New. `3`. [uncommitted] | Same reason, replicas come from the existing pool when there is one. |
 | `kafka_broker_delete_claim`, `kafka_controller_delete_claim` | New. `true`. [uncommitted] | Same reason. Existing pools keep their own value. Fresh installs keep the old behaviour. |
 | `kafka_strimzi_upgrade_stages` | New list of two stages. [uncommitted] | The operator stage table, see section 5. |
@@ -381,8 +381,8 @@ or the final step of an upgrade, cannot create a second set of brokers.
 | `python/src/mas/cli/install/settings/kafkaSettings.py` | Default Kafka version prompt `3.9.0` to `4.3.2` (strimzi) and `3.8.0` to `4.2.0` (amq-streams). | Matches the role defaults. |
 | `python/src/mas/cli/update/app.py` | `detectKafka` queries `kafka.strimzi.io/v1` instead of `v1beta2`. | **Bug on operators that serve only `v1beta2`**, the lookup finds nothing. Needs the same fallback as the role. |
 | `python/src/mas/cli/must_gather/dependencies/kafka.py` | Collects `Kafka` and `KafkaUser` as `v1`. | Same risk on older operators. |
-| `image/cli/app-root/src/finalizer.py` | `getKafkaVersion` tries `v1` then `v1beta2`, and tries cluster name `<id>-kfk` then `mas-<id>-system`. | The only place with a proper fallback. |
-| `tekton/src/pipelines/taskdefs/dependencies/kafka.yml.j2` | Default `kafka_cluster_name` is now `<mas_instance_id>-kfk` (was `mas-<id>-system`). | **Blocker for `mas update`.** `mas-update.yml.j2` passes no cluster name, so an existing cluster named `mas-<id>-system` would not be found. The test cluster uses the old name and needed `KAFKA_CLUSTER_NAME` set by hand. |
+| `image/cli/app-root/src/finalizer.py` | `getKafkaVersion` tries `v1` then `v1beta2`. Cluster name stays `mas-<id>-system`. | The only place with a proper fallback. |
+| `tekton/src/pipelines/taskdefs/dependencies/kafka.yml.j2` | Default `kafka_cluster_name` is `mas-<mas_instance_id>-system` (the `<id>-kfk` default was reverted). | Keeps the cluster name consistent with existing installs, so `mas update` (which passes no cluster name) finds the cluster. |
 
 Not done in the CLI: `--kafka-allow-rollback`, ZooKeeper vs KRaft detection in `detectKafka`, passing the real
 cluster name in `mas update`, unit tests.
