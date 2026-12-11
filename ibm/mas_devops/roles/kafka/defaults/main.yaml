@@ -31,11 +31,13 @@ kafka_storage_size: "{{ lookup('env', 'KAFKA_STORAGE_SIZE') | default('100Gi', t
 kafka_controller_storage_class: "{{ lookup('env', 'KAFKA_CONTROLLER_STORAGE_CLASS') }}"
 kafka_controller_storage_size: "{{ lookup('env', 'KAFKA_CONTROLLER_STORAGE_SIZE') | default('20Gi', true) }}"
 
-# Names of the KafkaNodePool resources. For an existing cluster these are replaced with the
+# Names of the KafkaNodePool resources. Strimzi names the pods <cluster>-<pool>-<id>, so the pool name must not
+# repeat the cluster name. The broker pool is called "kafka" to give the same pod and volume names as before
+# (<cluster>-kafka-0, data-0-<cluster>-kafka-0). For an existing cluster these are replaced with the
 # names of the pools already in the cluster (see determine-node-pools.yml) so that re-applying
 # the cluster template never creates a second set of brokers
-kafka_broker_pool_name: "{{ kafka_cluster_name }}-broker"
-kafka_controller_pool_name: "{{ kafka_cluster_name }}-controller"
+kafka_broker_pool_name: kafka
+kafka_controller_pool_name: controller
 kafka_broker_replicas: 3
 kafka_controller_replicas: 3
 kafka_broker_delete_claim: true
