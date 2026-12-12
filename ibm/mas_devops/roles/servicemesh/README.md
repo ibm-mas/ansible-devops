@@ -9,6 +9,7 @@ Installs and configures an instance of [Red Hat OpenShift Service Mesh](https://
 | [`servicemesh_action`](#servicemesh_action) | No | `install` |
 | [`servicemesh_channel`](#servicemesh_channel) | No | `stable-3.5` |
 | [`servicemesh_starting_csv`](#servicemesh_starting_csv) | No | `servicemeshoperator3.v3.5.0` |
+| [`servicemesh_min_ocp_version`](#servicemesh_min_ocp_version) | No | `4.20` |
 | [`servicemesh_namespace`](#servicemesh_namespace) | No | `istio-system` |
 | [`servicemesh_cni_namespace`](#servicemesh_cni_namespace) | No | `istio-cni` |
 | [`istio_version`](#istio_version) | No | `v1.31.1` |
@@ -45,6 +46,16 @@ Starting ClusterServiceVersion (CSV) for the Service Mesh operator subscription.
 - **Optional**
 - Environment Variable: `SERVICEMESH_CSV`
 - Default: `servicemeshoperator3.v3.5.0`
+
+#### servicemesh_min_ocp_version
+
+Minimum OpenShift version required by the selected Service Mesh channel. The role fails immediately, before subscribing to the operator, when the cluster is running an older version.
+
+- **Optional**
+- Environment Variable: `SERVICEMESH_MIN_OCP_VERSION`
+- Default: `4.20`
+
+Service Mesh 3.4 and 3.5 are only supported on OpenShift 4.20 and later. Service Mesh 3.2 and 3.3 support OpenShift 4.18 and later, so lower this value when pinning one of those channels.
 
 #### servicemesh_namespace
 
