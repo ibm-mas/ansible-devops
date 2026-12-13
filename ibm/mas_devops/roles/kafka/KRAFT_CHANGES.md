@@ -207,6 +207,25 @@ Problem found on the test cluster: the branch hardcoded `kafka.strimzi.io/v1`, b
 - `strimzi/upgrade.yml` now fails with "API not available, is the operator installed" when `api_found` is
   false, and the "not found" message tells the user to set `KAFKA_CLUSTER_NAME`.
 
+### Cluster name when none is given (`tasks/provider/redhat/resolve-kafka-cluster-name.yml`)
+
+`mas update` runs the role with only `KAFKA_ACTION`, `KAFKA_NAMESPACE` and `KAFKA_PROVIDER`, so
+`KAFKA_CLUSTER_NAME` is empty and `kafka_cluster_name` would fall back to `maskafka`. The `master` upgrade code did
+not need a name because it listed every `Kafka` in the namespace. This branch reads one instance by name, so the
+upgrade entry points (`strimzi/upgrade.yml` and `redhat/upgrade.yml`) now include this task first:
+
+- `KAFKA_CLUSTER_NAME` set: nothing changes, that instance is used.
+- Not set and exactly one `Kafka` in `KAFKA_NAMESPACE`: that instance's name is used.
+- Not set and several instances: the role fails and lists their names. It does not touch any of them.
+- Not set and none: `kafka_cluster_name` stays the default, so the existing "not found" message is shown.
+
+Known limitation: one Kafka instance per namespace is supported. `master` patched the version on every instance in
+the namespace. Doing that here would need the migration for each instance before the operator moves, and the
+operator stages and the `v1` conversion (operator and CRDs are shared) run once. Left for later.
+
+Tested on `monitork3` (AMQ Streams, KRaft cluster, no `KAFKA_CLUSTER_NAME`): the name resolved to
+`mas-monitork3-system` and the run ended with `failed=0`.
+
 ---
 
 ## 5. Upgrade path for an existing cluster
@@ -382,10 +401,13 @@ or the final step of an upgrade, cannot create a second set of brokers.
 | `python/src/mas/cli/update/app.py` | `detectKafka` queries `kafka.strimzi.io/v1` instead of `v1beta2`. | **Bug on operators that serve only `v1beta2`**, the lookup finds nothing. Needs the same fallback as the role. |
 | `python/src/mas/cli/must_gather/dependencies/kafka.py` | Collects `Kafka` and `KafkaUser` as `v1`. | Same risk on older operators. |
 | `image/cli/app-root/src/finalizer.py` | `getKafkaVersion` tries `v1` then `v1beta2`. Cluster name stays `mas-<id>-system`. | The only place with a proper fallback. |
-| `tekton/src/pipelines/taskdefs/dependencies/kafka.yml.j2` | Default `kafka_cluster_name` is `mas-<mas_instance_id>-system` (the `<id>-kfk` default was reverted). | Keeps the cluster name consistent with existing installs, so `mas update` (which passes no cluster name) finds the cluster. |
+| `tekton/src/pipelines/taskdefs/dependencies/kafka.yml.j2` | Default `kafka_cluster_name` is `mas-<mas_instance_id>-system` (the `<id>-kfk` default was reverted). | Keeps the cluster name consistent with existing installs. This is the **install** pipeline only. |
 
-Not done in the CLI: `--kafka-allow-rollback`, ZooKeeper vs KRaft detection in `detectKafka`, passing the real
-cluster name in `mas update`, unit tests.
+`mas update` does not pass a cluster name (the `update-kafka` task in `mas-update.yml.j2` only passes
+`kafka_action`, `kafka_namespace` and `kafka_provider`). The role handles that, see "Cluster name when none is
+given" in section 4.
+
+Not done in the CLI: `--kafka-allow-rollback`, ZooKeeper vs KRaft detection in `detectKafka`, unit tests.
 
 ---
 
