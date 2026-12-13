@@ -1,0 +1,47 @@
+---
+# Work out the name of the Kafka instance to upgrade when KAFKA_CLUSTER_NAME is not set.
+#
+# "mas update" only passes the Kafka namespace and provider to this role, it does not know the
+# name of the cluster (the default name, maskafka, is only a fallback for new installs). The
+# previous upgrade code listed every Kafka instance in the namespace, so we do the same: when no
+# name is provided, use the instance found in the namespace.
+#
+# Requires: kafka_api_version (see detect-kafka-api-version.yml)
+# Sets:     kafka_cluster_name (only when KAFKA_CLUSTER_NAME is not set and one instance is found)
+
+- name: "resolve-kafka-cluster-name : Check whether a cluster name was provided"
+  set_fact:
+    _kafka_cluster_name_provided: "{{ (lookup('env', 'KAFKA_CLUSTER_NAME') | length) > 0 }}"
+
+- name: "resolve-kafka-cluster-name : List the Kafka instances in {{ kafka_namespace }}"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+  register: _kafka_instances_lookup
+  when: not _kafka_cluster_name_provided | bool
+
+- name: "resolve-kafka-cluster-name : Set the list of instance names"
+  set_fact:
+    _kafka_instance_names: "{{ _kafka_instances_lookup.resources | default([]) | map(attribute='metadata.name') | list }}"
+  when: not _kafka_cluster_name_provided | bool
+
+- name: "resolve-kafka-cluster-name : Fail when there is more than one instance"
+  fail:
+    msg: "Found {{ _kafka_instance_names | length }} Kafka instances in namespace '{{ kafka_namespace }}': {{ _kafka_instance_names | join(', ') }}. Set KAFKA_CLUSTER_NAME to the one to upgrade."
+  when:
+    - not _kafka_cluster_name_provided | bool
+    - _kafka_instance_names | length > 1
+
+- name: "resolve-kafka-cluster-name : Use the instance found in the namespace"
+  set_fact:
+    kafka_cluster_name: "{{ _kafka_instance_names[0] }}"
+  when:
+    - not _kafka_cluster_name_provided | bool
+    - _kafka_instance_names | length == 1
+
+- name: "resolve-kafka-cluster-name : Debug"
+  debug:
+    msg:
+      - "Kafka cluster name provided ............ {{ _kafka_cluster_name_provided }}"
+      - "Kafka cluster name in use .............. {{ kafka_cluster_name }}"
