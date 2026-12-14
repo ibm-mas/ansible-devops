@@ -18,6 +18,25 @@ else
 	. $instance_home/sqllib/db2profile
 fi
 
+# Select the GSKit key management tool.
+# From Db2 12.1.5, gsk8capicmd_64 is renamed gsk9certutil_64, so use whichever is present.
+GSK_TOOLS="gsk8capicmd_64 gsk9certutil_64"
+GSK_CMD=""
+for tool in $GSK_TOOLS; do
+    if [ -x "$instance_home/sqllib/gskit/bin/$tool" ]; then
+        GSK_CMD="$instance_home/sqllib/gskit/bin/$tool"
+        break
+    elif command -v $tool >/dev/null 2>&1; then
+        GSK_CMD=$(command -v $tool)
+        break
+    fi
+done
+if [ -z "$GSK_CMD" ]; then
+    echo "ERROR: GSKit tool (gsk9certutil_64 or gsk8capicmd_64) not found"
+    exit 1
+fi
+echo "INFO: Using GSKit tool: ${GSK_CMD}"
+
 REMOTE_PATH="{{ s3_full_backup_path }}"
 
 # ============================================================================
@@ -176,7 +195,7 @@ fi
 
 echo ""
 echo "INFO: Extracting keystore master key..."
-MASTER_KEY_LABEL=`gsk8capicmd_64 -cert -list all -db ${POD_BACKUP_PATH}/keystore.p12 -stashed 2>&1 | grep -i $INSTOWNER_$DATABASE | awk '/^#/ { print $2 }'`
+MASTER_KEY_LABEL=`${GSK_CMD} -cert -list all -db ${POD_BACKUP_PATH}/keystore.p12 -stashed 2>&1 | grep -i ${INSTOWNER}_${DATABASE} | awk '/^#/ { print $2 }'`
 if [ -z "$MASTER_KEY_LABEL" ]; then
     echo "ERROR: MASTER_KEY_LABEL is empty. Cannot proceed with secret key extraction"
     exit 1
@@ -185,15 +204,15 @@ else
 
     # Check if MASTER_KEY_LABEL exists in the source keystore
     SOURCE_KEYSTORE_LOC=$(db2 get dbm cfg | grep KEYSTORE_LOCATION | awk -F'= ' '{print $2}')
-    SOURCE_LABELS=$(gsk8capicmd_64 -cert -list all -db ${SOURCE_KEYSTORE_LOC} -stashed 2>&1 | awk '/^#/ { print $2 }')
+    SOURCE_LABELS=$(${GSK_CMD} -cert -list all -db ${SOURCE_KEYSTORE_LOC} -stashed 2>&1 | awk '/^#/ { print $2 }')
     if ! echo "$SOURCE_LABELS" | grep -q "^${MASTER_KEY_LABEL}$"; then
         echo "INFO: Master key label '${MASTER_KEY_LABEL}' not found in target keystore"
         echo "INFO: Extracting secret key from backup keystore..."
-        gsk8capicmd_64 -secretkey -extract -db ${POD_BACKUP_PATH}/keystore.p12 -stashed -label ${MASTER_KEY_LABEL} -format ascii -target ${POD_BACKUP_PATH}/master_key_label.kdb
+        ${GSK_CMD} -secretkey -extract -db ${POD_BACKUP_PATH}/keystore.p12 -stashed -label ${MASTER_KEY_LABEL} -format ascii -target ${POD_BACKUP_PATH}/master_key_label.kdb
         echo "INFO: Secret key extraction completed"
 
         echo "INFO: Adding master key to target keystore..."
-        result=$(gsk8capicmd_64 -secretkey -add -db ${SOURCE_KEYSTORE_LOC} -stashed -label ${MASTER_KEY_LABEL} -file ${POD_BACKUP_PATH}/master_key_label.kdb 2>&1)
+        result=$(${GSK_CMD} -secretkey -add -db ${SOURCE_KEYSTORE_LOC} -stashed -label ${MASTER_KEY_LABEL} -file ${POD_BACKUP_PATH}/master_key_label.kdb 2>&1)
         rc=$?
         if [ $rc -ne 0 ]; then
             echo "ERROR: Failed to add master key to target keystore. Return code: $rc"
