@@ -95,6 +95,8 @@ Optional environment variables
 * `AISERVICE_S3_ACTION` Whether to install or remove s3 (default value is: install)
 * `INSTALL_DB2` Whether to install DB2 (default value is: false)
 * `INSTALL_MINIO` Whether to install MinIO (default value is: false)
+* `INSTALL_CEPH` Whether to install ODF (Ceph) when it is not ready, `LSO_DEVICE_PATH` is the disk it uses (default value is: false)
+* `CREATE_CEPH_BUCKETS` Whether to create the `km-tenants` and `km-templates` buckets in ODF, the AI Service then uses them instead of the S3 settings (default value is: false)
 * `INSTALL_SLS` Whether to install IBM Suite License Service (default value is: false)
 * `INSTALL_DRO` Whether to install IBM Data Reporter Operator (default value is: false)
 * `AISERVICE_DB2_USERNAME` The username to use for authentication with the database
@@ -156,6 +158,8 @@ export SLS_LICENSE_ID=""
 export SLS_LICENSE_FILE=""
 export INSTALL_DB2=""
 export INSTALL_MINIO=""
+export INSTALL_CEPH=""
+export CREATE_CEPH_BUCKETS=""
 export INSTALL_MONGO=""
 export INSTALL_SLS=""
 export INSTALL_DRO=""
