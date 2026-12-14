@@ -61,7 +61,7 @@ def appws_components(components):
           required: True
   """
   if components is None or components == '' or components == '{}':
-    return None
+    return {}
   else:
     # Take base=latest,health=latest and make {'base': {'version': 'latest'},'health': {'version': 'latest'}}
     split_components = components.strip().split(',')
@@ -344,23 +344,6 @@ def setManageFsDoclinksProperties(data, manage_url):
   return sb_list
 
 
-def _setSystemProperties(data, meaweb_value, oslc_rest_value, webapp_value, rest_webapp_value):
-
-  sb_list = []
-
-  for sb in data:
-    if 'bundleLevelProperties' in sb:
-      if ('mxe.int.webappurl' not in sb['bundleLevelProperties']
-              and 'mxe.oslc.restwebappurl' not in sb['bundleLevelProperties']
-              and 'mxe.oslc.webappurl' not in sb['bundleLevelProperties']
-              and 'mxe.rest.webappurl' not in sb['bundleLevelProperties']):
-        sb['bundleLevelProperties']+=f"\nmxe.int.webappurl={meaweb_value}\nmxe.oslc.restwebappurl={oslc_rest_value}\nmxe.oslc.webappurl={webapp_value}\nmxe.rest.webappurl={rest_webapp_value}"
-    else:
-      sb['bundleLevelProperties']=f"mxe.int.webappurl={meaweb_value}\nmxe.oslc.restwebappurl={oslc_rest_value}\nmxe.oslc.webappurl={webapp_value}\nmxe.rest.webappurl={rest_webapp_value}"
-    sb_list.append(sb)
-  return sb_list
-
-
 def format_pre_version_with_plus(data):
   """
   Versions in format 9.0.0-pre.stable-3757 cannot be used to compare with the version
@@ -607,7 +590,6 @@ class FilterModule:
       'setManageBirtProperties': setManageBirtProperties,
       'setManageDoclinksProperties': setManageDoclinksProperties,
       'setManageFsDoclinksProperties': setManageFsDoclinksProperties,
-      'setSystemProperties': _setSystemProperties,
       'format_pre_version_with_plus': format_pre_version_with_plus,
       'format_pre_version_without_buildid': format_pre_version_without_buildid,
       'format_pre_version_with_buildid': format_pre_version_with_buildid,

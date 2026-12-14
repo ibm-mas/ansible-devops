@@ -90,8 +90,10 @@
     --name {{ aws_access_point_name }} \
     --region {{ aws_access_point_region }} \
     --policy file://{{ role_path }}/files/{{ aws_access_point_name }}-policy.json
-  register: aws_access_point_create_output
-  failed_when: aws_access_point_create_output.rc > 0 and ('AccessPointAlreadyOwnedByYou' not in aws_access_point_create_output.stderr )
+  register: aws_access_point_policy_output
+  retries: 10
+  delay: 10
+  until: aws_access_point_policy_output.rc == 0
 
 - name: "Debug Access Point details"
   debug:
