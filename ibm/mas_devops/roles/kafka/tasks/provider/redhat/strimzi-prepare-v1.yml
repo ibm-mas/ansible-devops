@@ -1,0 +1,67 @@
+---
+# Make the custom resources ready for the Strimzi v1 API. This must be done BEFORE the operator is
+# moved to 0.49 or later:
+#  - KafkaUser ACLs must use "operations" (list) rather than "operation"
+#  - Kafka spec.kafka.resources is removed in v1, the resources must be defined on the KafkaNodePools
+- name: "strimzi-prepare-v1 : Lookup KafkaUsers"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: KafkaUser
+    namespace: "{{ kafka_namespace }}"
+  register: _prep_users
+
+- name: "strimzi-prepare-v1 : Convert KafkaUser ACL 'operation' to 'operations'"
+  kubernetes.core.k8s:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: KafkaUser
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ item.metadata.name }}"
+    merge_type: merge
+    definition:
+      spec:
+        authorization:
+          acls: >-
+            {% set out = [] %}{% for a in item.spec.authorization.acls %}{% set n = dict(a) %}{% if 'operation' in n %}{% set _ = n.update({'operations': ((n.operations | default([])) + [n.pop('operation')]) | unique | list}) %}{% endif %}{% set _ = out.append(n) %}{% endfor %}{{ out }}
+  loop: "{{ _prep_users.resources | default([]) }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  when:
+    - item.spec.authorization is defined
+    - item.spec.authorization.acls is defined
+    - item.spec.authorization.acls | selectattr('operation', 'defined') | list | length > 0
+
+- name: "strimzi-prepare-v1 : Lookup Kafka and KafkaNodePools"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: "{{ item }}"
+    namespace: "{{ kafka_namespace }}"
+  register: _prep_lookup
+  loop: [Kafka, KafkaNodePool]
+
+- name: "strimzi-prepare-v1 : Copy kafka.resources onto node pools that have none"
+  kubernetes.core.k8s:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: KafkaNodePool
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ item.metadata.name }}"
+    merge_type: merge
+    definition:
+      spec:
+        resources: "{{ _prep_lookup.results[0].resources | selectattr('metadata.name', 'equalto', kafka_cluster_name) | map(attribute='spec.kafka.resources') | first }}"
+  loop: "{{ _prep_lookup.results[1].resources | selectattr('spec.roles', 'contains', 'broker') | selectattr('spec.resources', 'undefined') | list }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  when: (_prep_lookup.results[0].resources | selectattr('metadata.name', 'equalto', kafka_cluster_name) | selectattr('spec.kafka.resources', 'defined') | list | length) > 0
+
+- name: "strimzi-prepare-v1 : Remove kafka.resources from the Kafka CR"
+  kubernetes.core.k8s_json_patch:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+    patch:
+      - op: remove
+        path: /spec/kafka/resources
+  when: (_prep_lookup.results[0].resources | selectattr('metadata.name', 'equalto', kafka_cluster_name) | selectattr('spec.kafka.resources', 'defined') | list | length) > 0
+
+- include_tasks: tasks/provider/redhat/wait-kafka-ready.yml
