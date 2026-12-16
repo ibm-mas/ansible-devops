@@ -5,6 +5,13 @@
       - "Kafka Provider .................. {{ kafka_provider }}"
       - "Kafka Action .................... {{ kafka_action }}"
 
+# The Kafka version and operator channel of Strimzi and AMQ Streams come from the Maximo Operator Catalog
+- name: Determine the Kafka version and operator channel
+  include_tasks: "{{ role_path }}/tasks/determine-kafka-version.yml"
+  when:
+    - kafka_provider in ['strimzi', 'redhat']
+    - kafka_action in ['install', 'upgrade']
+
 # Kafka 3.x (ZooKeeper) stays on the operator it was installed with, and the migration to KRaft is only done for a
 # Kafka 4.x target. So there is nothing to upgrade when the target is 3.x, and a cluster is never taken back to 3.x
 - name: Nothing to upgrade for a Kafka 3.x target

@@ -1,0 +1,56 @@
+---
+# Determine the Kafka version and the operator channel from the Maximo Operator Catalog, the same way that the
+# mongodb role determines the Mongo version. The catalog is the one installed on the cluster, if it can not be found
+# the newest catalog is used.
+#
+# The catalog sets two values for each provider, for strimzi:
+#   kafka_strimzi_server_version     - the Kafka version to deploy
+#   kafka_strimzi_operator_channel   - the OLM channel of the operator that runs this Kafka version
+# and for redhat the same with kafka_amq_ as the prefix.
+#
+# KAFKA_VERSION and KAFKA_OPERATOR_CHANNEL take priority over the catalog. When the catalog has no Kafka values
+# (a catalog that is older than the ones that were backfilled) the default in kafka_defaults is used.
+
+# 1. Load the catalog metadata
+# -----------------------------------------------------------------------------
+- name: "Determine Version of Maximo Operator Catalog"
+  include_tasks: "{{ role_path }}/../../common_tasks/determine-ibmcatalog-tag.yml"
+
+- name: "Load Catalog Metadata"
+  when: catalog_tag is defined and catalog_tag != ""
+  ibm.mas_devops.get_catalog_info:
+    mas_catalog_version: "{{ catalog_tag }}"
+  register: _kafka_catalog
+
+# 2. Use the catalog values unless they were provided
+# -----------------------------------------------------------------------------
+- name: "Read the Kafka values from the catalog"
+  set_fact:
+    _catalog_kafka_version: "{{ _kafka_catalog['kafka_' ~ kafka_defaults[kafka_provider].catalog_key ~ '_server_version'] | default('', true) | string }}"
+    _catalog_kafka_channel: "{{ _kafka_catalog['kafka_' ~ kafka_defaults[kafka_provider].catalog_key ~ '_operator_channel'] | default('', true) | string }}"
+  when: _kafka_catalog is defined and _kafka_catalog.success | default(false)
+
+- name: "Set the Kafka version from the catalog if not explicitly set"
+  set_fact:
+    kafka_version: "{{ _catalog_kafka_version }}"
+  when:
+    - lookup('env', 'KAFKA_VERSION') == ''
+    - _catalog_kafka_version is defined and _catalog_kafka_version != ""
+
+# The catalog channel belongs to the catalog Kafka version, so it is only used when the Kafka version being
+# deployed is on the same side of Kafka 4.0 (ZooKeeper or KRaft) as the catalog version
+- name: "Set the Kafka operator channel from the catalog if not explicitly set"
+  set_fact:
+    kafka_operator_channel: "{{ _catalog_kafka_channel }}"
+  when:
+    - kafka_operator_channel == ""
+    - _catalog_kafka_version is defined and _catalog_kafka_version != ""
+    - _catalog_kafka_channel is defined and _catalog_kafka_channel != ""
+    - (_catalog_kafka_version is version('4.0.0', '<')) == (kafka_version is version('4.0.0', '<'))
+
+- name: "Kafka version"
+  debug:
+    msg:
+      - "Maximo Operator Catalog .................. {{ catalog_tag | default('<unknown>') }}"
+      - "Kafka Version ............................ {{ kafka_version }}"
+      - "Kafka Operator Channel ................... {{ kafka_operator_channel if kafka_operator_channel != '' else '<determined from the package manifest>' }}"

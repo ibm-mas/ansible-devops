@@ -22,13 +22,20 @@
       - kafka_manifest.resources | length == 1
     fail_msg: "PackageManifest not found: {{ kafka_operator_name }}"
 
-# Kafka 3.x (ZooKeeper) is pinned to the operator channel that can run it, Kafka 4.x follows the default channel
+# The channel comes from the catalog (or KAFKA_OPERATOR_CHANNEL). Without one, Kafka 3.x (ZooKeeper) is pinned to the
+# operator channel that can run it and Kafka 4.x follows the default channel of the package
 - name: Set the subscription information
   set_fact:
     kafka_source: "{{ kafka_manifest.resources[0].status.catalogSource }}"
     kafka_source_namespace: "{{ kafka_manifest.resources[0].status.catalogSourceNamespace }}"
-    kafka_default_channel: "{{ kafka_defaults[kafka_provider].zookeeper_channel if kafka_use_zookeeper | bool else kafka_manifest.resources[0].status.defaultChannel }}"
+    kafka_default_channel: "{{ kafka_operator_channel if kafka_operator_channel != '' else (kafka_defaults[kafka_provider].zookeeper_channel if kafka_use_zookeeper | bool else kafka_manifest.resources[0].status.defaultChannel) }}"
     kafka_template_dir: "templates/redhat{{ '/zookeeper' if kafka_use_zookeeper | bool else '' }}"
+    kafka_available_channels: "{{ kafka_manifest.resources[0].status.channels | map(attribute='name') | list }}"
+
+- name: Assert that the channel exists in the PackageManifest
+  ansible.builtin.assert:
+    that: kafka_default_channel in kafka_available_channels
+    fail_msg: "Channel {{ kafka_default_channel }} is not available for {{ kafka_operator_name }} in catalog source {{ kafka_source }}, available channels: {{ kafka_available_channels | join(', ') }}"
 
 # 3. Detect if the cluster supports GrafanaDashboards
 # ---------------------------------------------------

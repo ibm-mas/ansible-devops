@@ -1,6 +1,14 @@
 ---
-# 1. Look up the default channel for the kafka-operator package manifest
+# 1. Look up the channel for the kafka-operator package manifest, the channel from the catalog (or
+# KAFKA_OPERATOR_CHANNEL) if there is one, otherwise the default channel of the package
 # -----------------------------------------------------------------------------
+- name: "Use the Kafka operator channel from the catalog"
+  set_fact:
+    kafka_default_channel: "{{ kafka_operator_channel }}"
+  when:
+    - kafka_operator_channel != ""
+    - kafka_default_channel is not defined or kafka_default_channel == None or kafka_default_channel == ""
+
 - block:
     - name: Get {{ kafka_operator_name }} package manifest
       kubernetes.core.k8s_info:
@@ -31,6 +39,12 @@
     that:
       - kafka_default_channel is defined and kafka_default_channel != None and kafka_default_channel != ""
     fail_msg: "Unable to determine kafka_default_channel from catalog"
+
+- name: "Assert that the channel exists in the PackageManifest"
+  assert:
+    that: kafka_default_channel in (kafka_manifest.resources[0].status.channels | map(attribute='name') | list)
+    fail_msg: "Channel {{ kafka_default_channel }} is not available for {{ kafka_operator_name }}, available channels: {{ kafka_manifest.resources[0].status.channels | map(attribute='name') | list | join(', ') }}"
+  when: kafka_manifest is defined and kafka_manifest.resources is defined
 
 - name: Debug Kafka Universal Operator Install
   debug:
