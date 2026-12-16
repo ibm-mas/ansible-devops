@@ -163,14 +163,10 @@
             - _cis_rule_id | trim | length == 0
             - not (_cis_entrypoint_check_result.stdout | from_json).success
 
-        - name: "cis: deploy and enable WAF managed rulesets"
-          ansible.builtin.include_tasks: tasks/providers/cis/cis_deploy_managed_ruleset.yml
-          loop:
-            - name: "CIS Managed Ruleset"
-            - name: "CIS OWASP Core Ruleset"
-
-        - ansible.builtin.include_tasks: tasks/providers/cis/cis_managed_ruleset.yml
-          loop: "{{ managed_ruleset_rules_to_disable }}"
+        # Deploys CIS Managed + OWASP Core rulesets, sets PL1 / score threshold 60, forces the OWASP
+        # anomaly rule enabled and applies the disabled-rule list, all in one declarative PUT.
+        - name: "cis: apply WAF managed rulesets (single payload)"
+          ansible.builtin.include_tasks: tasks/providers/cis/cis_waf_managed_ruleset.yml
 
     - ansible.builtin.include_tasks: tasks/providers/cis/cis_domain_setting.yml
 
@@ -200,6 +196,13 @@
       vars:
         instance_id: "{{ aiservice_instance_id }}"
         domain: "{{ aiservice_domain }}"
+
+    # Runs after the allowlist so the Tor block rule is always the first custom WAF rule
+    - name: "cis : block Tor traffic"
+      when:
+        - cis_waf | bool
+        - cis_block_tor | bool
+      ansible.builtin.include_tasks: tasks/providers/cis/cis_block_tor.yml
 
     # Raised whether or not status reporting is active, so a failed CIS call always fails the job.
     - name: "cis : raise captured soft failure"

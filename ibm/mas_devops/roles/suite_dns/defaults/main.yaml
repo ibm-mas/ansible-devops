@@ -78,6 +78,19 @@ cis_proxy: "{{ lookup('env', 'CIS_PROXY') | default(false, true) }}"
 cis_service_name: "{{ lookup('env', 'CIS_SERVICE_NAME')}}"
 cis_allowed_ips: "{{ lookup('env', 'CIS_ALLOWED_IPS') | default('', true) }}"
 
+# OWASP paranoia level (PL1-PL4) and anomaly score threshold applied to the "CIS OWASP Core Ruleset"
+cis_waf_paranoia_level: "{{ lookup('env', 'CIS_WAF_PARANOIA_LEVEL') | default('PL1', true) | upper }}"
+cis_waf_score_threshold: "{{ lookup('env', 'CIS_WAF_SCORE_THRESHOLD') | default('60', true) | int }}"
+# The OWASP "anomaly score exceeded" rule that carries the threshold; it must be enabled
+cis_waf_owasp_anomaly_rule_id: "{{ lookup('env', 'CIS_WAF_OWASP_ANOMALY_RULE_ID') | default('6179ae15870a4bb7b2d480d4843b323c', true) }}"
+# Template (relative to the role templates/ dir, or an absolute path) rendered to the full
+# http_request_firewall_managed entrypoint payload. Can be replaced with an exported exemplar JSON.
+cis_waf_managed_ruleset_template: "{{ lookup('env', 'CIS_WAF_MANAGED_RULESET_TEMPLATE') | default('cis/managed_waf_ruleset.json.j2', true) }}"
+
+# Block Tor traffic (custom WAF rule kept first in the rule list + Onion Routing off)
+cis_block_tor: "{{ lookup('env', 'CIS_BLOCK_TOR') | default('true', true) | bool }}"
+cis_block_tor_rule_desc: "{{ lookup('env', 'CIS_BLOCK_TOR_RULE_DESC') | default('mas-block-tor-traffic', true) }}"
+
 # SaaS status update
 # -----------------------------------------------------------------------------
 account_id: "{{ lookup('env', 'ACCOUNT_ID') | default('', true) }}"

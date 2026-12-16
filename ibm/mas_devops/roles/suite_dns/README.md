@@ -384,6 +384,46 @@ Controls Web Application Firewall (WAF) configuration for CIS.
 
 When `true`, the WAF is configured with rules specifically tuned to protect MAS while allowing required application functionality; when `false`, the WAF is not configured (less security protection). Set to `false` only if WAF causes issues or conflicts with other security tools. Typically used in conjunction with `cis_enhanced_security` and `cis_proxy`.
 
+#### cis_waf_paranoia_level
+OWASP paranoia level applied to the `CIS OWASP Core Ruleset`.
+
+- **Optional**
+- Environment Variable: `CIS_WAF_PARANOIA_LEVEL`
+- Default: `PL1`
+
+**Valid values**: `PL1`, `PL2`, `PL3`, `PL4`. Categories above the selected level are disabled in the managed ruleset payload.
+
+#### cis_waf_score_threshold
+OWASP anomaly score threshold (applied to the rule `cis_waf_owasp_anomaly_rule_id`). Requests scoring at or above this value are blocked.
+
+- **Optional**
+- Environment Variable: `CIS_WAF_SCORE_THRESHOLD`
+- Default: `60`
+
+#### cis_waf_owasp_anomaly_rule_id
+The OWASP anomaly-score rule that carries the threshold. It is explicitly **enabled** in the payload and verified after it is applied.
+
+- **Optional**
+- Environment Variable: `CIS_WAF_OWASP_ANOMALY_RULE_ID`
+- Default: `6179ae15870a4bb7b2d480d4843b323c`
+
+#### cis_waf_managed_ruleset_template
+Template rendered to the complete `http_request_firewall_managed` entrypoint payload, which is applied with a single PUT (instead of one CLI call per rule). The default template is `templates/cis/managed_waf_ruleset.json.j2`; point this at another template (or an exported "exemplar" JSON) to change the whole WAF configuration. The template receives `_cis_waf_existing_managed_rules`, `_cis_waf_managed_ruleset_id`, `_cis_waf_owasp_ruleset_id`, `_cis_waf_managed_rule_ids`, `_cis_waf_owasp_rule_ids`, `managed_ruleset_rules_to_disable`, `cis_waf_paranoia_level`, `cis_waf_score_threshold` and `cis_waf_owasp_anomaly_rule_id`.
+
+Because a PUT replaces the whole entrypoint, the default template starts from the **current** entrypoint: rules other than the two `execute` rules (for example the `skip` bypass rules) are kept ahead of them, and the existing per-rule overrides of the two rulesets are kept (actions such as `log` are preserved). It then disables the rules in `vars/managed_ruleset_rules_to_disable.yml`, enables the anomaly rule with the threshold, and disables the paranoia levels above `cis_waf_paranoia_level`. Overrides not listed in that file are not removed.
+
+- **Optional**
+- Environment Variable: `CIS_WAF_MANAGED_RULESET_TEMPLATE`
+- Default: `cis/managed_waf_ruleset.json.j2`
+
+#### cis_block_tor
+Blocks Tor traffic. Turns Onion Routing off and ensures a custom WAF rule `(ip.src.continent eq "T1")` with action `block` is the **first** rule of the `http_request_firewall_custom` entrypoint. Existing custom rules (such as the IP allowlist) are preserved after it. An existing `block` rule with the same expression (for example one created in the console) is reused with its id and description, so no duplicate is created. Requires `cis_waf` to be true.
+
+- **Optional**
+- Environment Variable: `CIS_BLOCK_TOR`
+- Default: `true`
+- Rule description used when a new rule is created: `cis_block_tor_rule_desc` / `CIS_BLOCK_TOR_RULE_DESC` (default `mas-block-tor-traffic`)
+
 #### cis_proxy
 
 Controls whether DNS entries use CIS proxy mode (traffic routed through CIS).

@@ -1,0 +1,17 @@
+{#-
+  Full payload for the CIS "http_request_firewall_custom" zone entrypoint ruleset.
+  The Tor block rule is always first; every other existing rule (e.g. the IP allowlist) is kept, in order.
+  An existing rule is treated as the Tor rule (and replaced by it) when its description or its id matches.
+
+  Inputs: _cis_tor_rule, _cis_existing_custom_rules
+-#}
+{%- set writable = ['id', 'action', 'action_parameters', 'expression', 'description', 'enabled', 'logging'] -%}
+{%- set rules = [_cis_tor_rule] -%}
+{%- for existing in _cis_existing_custom_rules if (existing.description | default('')) != _cis_tor_rule.description and (existing.id | default('')) != (_cis_tor_rule.id | default('-')) -%}
+  {%- set kept = {} -%}
+  {%- for key in writable if key in existing -%}
+    {%- set _ = kept.update({key: existing[key]}) -%}
+  {%- endfor -%}
+  {%- set _ = rules.append(kept) -%}
+{%- endfor -%}
+{{ {'rules': rules} | to_nice_json(indent=2) }}
