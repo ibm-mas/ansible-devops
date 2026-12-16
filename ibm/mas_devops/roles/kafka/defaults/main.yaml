@@ -8,11 +8,13 @@ amq_exists: false # initialize variable
 kafka_defaults:
   strimzi:
     version: "4.3.2" # Supported versions for strimzi-cluster-operator.v0.45.0+ are: ['3.8.0', '3.8.1', '3.9.0', '4.0.0', '4.1.0', '4.2.0', '4.3.2']
+    zookeeper_channel: "strimzi-0.45.x" # Operator channel used for Kafka 3.x (ZooKeeper), strimzi-cluster-operator.v0.45.1 runs Kafka 3.9.0
     namespace: "strimzi"
     operator_name: "strimzi-kafka-operator"
     alias_name: "Strimzi"
   redhat:
     version: "4.2.0" # Newest Kafka version supported by Red Hat AMQ Streams (Streams for Apache Kafka 3.2): 4.1.0 and 4.2.0
+    zookeeper_channel: "amq-streams-2.9.x" # Operator channel used for Kafka 3.x (ZooKeeper), AMQ Streams 3.x can not run ZooKeeper
     namespace: "amq-streams"
     operator_name: "amq-streams"
     alias_name: "Red Hat AMQ Streams"
@@ -20,6 +22,10 @@ kafka_defaults:
     version: "3.3.1"
 
 kafka_version: "{{ lookup('env', 'KAFKA_VERSION') | default(kafka_defaults[kafka_provider].version, true) }}"
+
+# Kafka 3.x is deployed with ZooKeeper, Kafka 4.x and later only runs in KRaft mode. The target kafka_version
+# selects which of the two the install and upgrade actions follow
+kafka_use_zookeeper: "{{ kafka_provider in ['strimzi', 'redhat'] and kafka_version is version('4.0.0', '<') }}"
 kafka_namespace: "{{ lookup('env', 'KAFKA_NAMESPACE') | default(kafka_defaults[kafka_provider].namespace, true) }}"
 kafka_operator_name: "{{ kafka_defaults[kafka_provider].operator_name }}"
 

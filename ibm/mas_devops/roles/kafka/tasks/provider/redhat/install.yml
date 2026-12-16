@@ -50,10 +50,10 @@
           - "Provider: {{ kafka_provider }}"
           - "Mode: {{ existing_cluster_mode | default('Unknown') }}"
           - ""
-          - "{% if existing_cluster_mode == 'ZooKeeper' %}Action: Install will FAIL - ZooKeeper cluster detected{% else %}Action: Install will update existing KRaft cluster{% endif %}"
+          - "{% if existing_cluster_mode == 'ZooKeeper' and not kafka_use_zookeeper | bool %}Action: Install will FAIL - ZooKeeper cluster detected but Kafka {{ kafka_version }} runs in KRaft mode{% elif existing_cluster_mode == 'ZooKeeper' %}Action: Nothing to install, the existing ZooKeeper cluster is kept{% else %}Action: Install will update existing KRaft cluster{% endif %}"
           - "=========================================="
 
-    - name: "Fail - Cannot install on existing ZooKeeper cluster"
+    - name: "Fail - Cannot install KRaft on existing ZooKeeper cluster"
       fail:
         msg: |
           Kafka cluster '{{ kafka_cluster_name }}' already exists in ZooKeeper mode.
@@ -69,6 +69,7 @@
       when:
         - existing_cluster_mode is defined
         - existing_cluster_mode == "ZooKeeper"
+        - not kafka_use_zookeeper | bool
 
     - name: "Info - Updating existing KRaft cluster"
       debug:
