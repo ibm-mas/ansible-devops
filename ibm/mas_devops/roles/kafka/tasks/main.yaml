@@ -5,5 +5,15 @@
       - "Kafka Provider .................. {{ kafka_provider }}"
       - "Kafka Action .................... {{ kafka_action }}"
 
+# Kafka 3.x (ZooKeeper) stays on the operator it was installed with, and the migration to KRaft is only done for a
+# Kafka 4.x target. So there is nothing to upgrade when the target is 3.x, and a cluster is never taken back to 3.x
+- name: Nothing to upgrade for a Kafka 3.x target
+  debug:
+    msg: "Kafka version {{ kafka_version }} is a 3.x version, so the existing Kafka instance and operator are left as they are. Set KAFKA_VERSION to a 4.x version to migrate to KRaft."
+  when:
+    - kafka_action == 'upgrade'
+    - kafka_use_zookeeper | bool
+
 - name: Provision or Deprovision Kafka Instance
   include_tasks: "{{ role_path }}/tasks/provider/{{ kafka_provider }}/{{ kafka_action }}.yml"
+  when: not (kafka_action == 'upgrade' and kafka_use_zookeeper | bool)
