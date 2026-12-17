@@ -22,6 +22,11 @@ The role assumes that you have already installed the Certificate Manager in the 
 | [`sls_entitlement_key`](#sls_entitlement_key) | No | `ibm_entitlement_key` |
 | [`sls_domain`](#sls_domain) | No | None |
 | [`sls_auth_enforce`](#sls_auth_enforce) | No | `True` |
+| [`sls_reporting_sampling_period`](#sls_reporting_sampling_period) | No | None |
+| [`sls_reporting_report_generation_period`](#sls_reporting_report_generation_period) | No | None |
+| [`sls_reporting_max_hourly_reports`](#sls_reporting_max_hourly_reports) | No | None |
+| [`sls_reporting_max_daily_reports`](#sls_reporting_max_daily_reports) | No | None |
+| [`sls_reporting_max_monthly_reports`](#sls_reporting_max_monthly_reports) | No | None |
 | [`sls_mongo_retrywrites`](#sls_mongo_retrywrites) | No | `true` |
 | [`sls_compliance_enforce`](#sls_compliance_enforce) | No | `True` |
 | [`sls_registration_open`](#sls_registration_open) | No | `True` |
@@ -203,6 +208,49 @@ Whether SLS enforces client authentication via mutual TLS (mTLS) — `True` or `
 - Default: `True`
 
 When `True`, clients must register with SLS and use mTLS certificates for API calls (secure). Setting to `False` removes authentication requirements, allowing unauthenticated API access — use only in development/testing environments; production deployments should always enforce authentication. Works with `sls_registration_open` to control client registration and access.
+
+#### sls_reporting_sampling_period
+
+The sampling period (in seconds) used by SLS when collecting license usage data for reporting.
+
+- **Optional**
+- Environment Variable: `SLS_REPORTING_SAMPLING_PERIOD`
+- Default: None (not set)
+
+#### sls_reporting_report_generation_period
+
+The interval (in seconds) at which SLS generates license usage reports.
+
+- **Optional**
+- Environment Variable: `SLS_REPORTING_REPORT_GENERATION_PERIOD`
+- Default: None (not set)
+
+#### sls_reporting_max_hourly_reports
+
+The number of hourly reports retained by SLS.
+
+- **Optional**
+- Environment Variable: `SLS_REPORTING_MAX_HOURLY_REPORTS`
+- Default: None (not set)
+
+#### sls_reporting_max_daily_reports
+
+The number of daily reports retained by SLS.
+
+- **Optional**
+- Environment Variable: `SLS_REPORTING_MAX_DAILY_REPORTS`
+- Default: None (not set)
+
+#### sls_reporting_max_monthly_reports
+
+The number of monthly reports retained by SLS.
+
+- **Optional**
+- Environment Variable: `SLS_REPORTING_MAX_MONTHLY_REPORTS`
+- Default: None (not set)
+
+!!! note
+    The `reporting` configuration is only added to the LicenseService custom resource when **all five** `sls_reporting_*` variables are set. When any of them is unset, the `reporting` section is omitted entirely and the SLS operator defaults are used. Set them all together, or none of them.
 
 #### sls_mongo_retrywrites
 

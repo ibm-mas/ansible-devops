@@ -79,6 +79,7 @@ The issuer kind is controlled by `mas_issuer_kind` (`ClusterIssuer` or `Issuer`)
 | [`cis_apikey`](#cis_apikey) | Conditional | None |
 | [`cis_crn`](#cis_crn) | Conditional | None |
 | [`cis_subdomain`](#cis_subdomain) | No | None |
+| [`dns_zone_id`](#dns_zone_id) | No | None |
 | [`cis_enhanced_security`](#cis_enhanced_security) | No | `false` |
 | [`cis_service_name`](#cis_service_name) | No | `{ClusterName}-cis-{mas_instance_id}` |
 | [`cis_waf`](#cis_waf) | No | `true` |
@@ -340,6 +341,16 @@ Subdomain within the CIS zone for MAS DNS entries (subdomain mode).
 - Default: None (uses top-level DNS entries)
 
 Use when your CIS zone will host multiple MAS instances or other services, i.e. when `mas_domain` is a subdomain of your CIS zone domain. When set, DNS entries are created as `admin.{cis_subdomain}`, `home.{cis_subdomain}`, etc.; when unset, entries are created directly in the zone as `admin`, `home`, etc. The relationship must be `{cis_subdomain}.{cis_zone_domain}` = `mas_domain` — for example, if the CIS zone is `mycompany.com` and `mas_domain` is `mas.mycompany.com`, set the subdomain to `mas`.
+
+#### dns_zone_id
+
+CIS DNS zone identifier for disambiguating when a CIS instance contains multiple zones.
+
+- **Optional**
+- Environment Variable: `DNS_ZONE_ID` (falls back to `DNS_ZONE` for backwards compatibility)
+- Default: None
+
+When a CIS instance contains more than one DNS zone, the CIS API returns multiple results and the collection previously failed with `More than one zone found please choose one and export DNS_ZONE_ID env var` with no way to proceed. Set `DNS_ZONE_ID` to the zone ID of the intended zone to disambiguate. The value is passed as `dns_zone` to the underlying `cis_dns_entries` and `cis_edge_cert_entries` modules.
 
 #### cis_enhanced_security
 

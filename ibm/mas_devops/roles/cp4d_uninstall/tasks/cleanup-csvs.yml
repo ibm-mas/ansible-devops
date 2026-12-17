@@ -26,7 +26,7 @@
     name: "{{ item.metadata.name }}"
     wait: true
     wait_timeout: "{{ cpd_uninstall_wait_timeout }}"
-  loop: "{{ cs_csvs.resources }}"
+  loop: "{{ cs_csvs.resources | rejectattr('metadata.name', 'match', 'openshift-pipelines-operator.*') | list }}"
   loop_control:
     label: "{{ item.metadata.name }}"
   when: cs_csvs.resources | length > 0
@@ -55,7 +55,7 @@
     name: "{{ item.metadata.name }}"
     wait: true
     wait_timeout: "{{ cpd_uninstall_wait_timeout }}"
-  loop: "{{ all_csvs.resources }}"
+  loop: "{{ all_csvs.resources | rejectattr('metadata.name', 'match', 'openshift-pipelines-operator.*') | list }}"
   loop_control:
     label: "{{ item.metadata.name }}"
   when: all_csvs.resources | length > 0
@@ -69,7 +69,7 @@
     kind: ClusterServiceVersion
     namespace: "{{ cpd_operators_namespace }}"
   register: remaining_csvs
-  until: remaining_csvs.resources | length == 0
+  until: (remaining_csvs.resources | rejectattr('metadata.name', 'match', 'openshift-pipelines-operator.*') | list | length) == 0
   retries: 30  # 5 minutes
   delay: 10
   ignore_errors: true
@@ -80,7 +80,7 @@
     kind: ClusterServiceVersion
     namespace: "{{ cpd_cs_control_namespace }}"
   register: remaining_cs_csvs
-  until: remaining_cs_csvs.resources | length == 0
+  until: (remaining_cs_csvs.resources | rejectattr('metadata.name', 'match', 'openshift-pipelines-operator.*') | list | length) == 0
   retries: 30  # 5 minutes
   delay: 10
   ignore_errors: true

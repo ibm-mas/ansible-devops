@@ -73,6 +73,7 @@ $MAS_CONFIG_DIR/certs/
 | [`cis_crn`](#cis_crn) | Conditional | None |
 | [`cis_apikey`](#cis_apikey) | Conditional | None |
 | [`cis_subdomain`](#cis_subdomain) | Conditional | None |
+| [`dns_zone_id`](#dns_zone_id) | No | None |
 | [`cis_proxy`](#cis_proxy) | No | `false` |
 
 The CIS variables (`mas_workspace_id`, `cis_crn`, `cis_apikey`, and `cis_subdomain`) are only required when `dns_provider` is set to `cis`.
@@ -193,6 +194,16 @@ Subdomain within your CIS-managed domain where MAS CNAME records are created —
 - Default: None
 
 The subdomain must already exist in your CIS domain; this role creates CNAME records within it, not the subdomain itself. Full DNS names take the form `{component}.{subdomain}.{domain}` or `{workspace}.{subdomain}.{domain}`.
+
+#### dns_zone_id
+
+CIS DNS zone identifier for disambiguating when a CIS instance contains multiple zones.
+
+- **Optional**
+- Environment Variable: `DNS_ZONE_ID` (falls back to `DNS_ZONE`)
+- Default: None
+
+When a CIS instance contains more than one zone, set `DNS_ZONE_ID` to the target zone ID to disambiguate the DNS lookup. The value is passed as `dns_zone` to the underlying CIS modules, resolving the `More than one zone found` error.
 
 #### cis_proxy
 
