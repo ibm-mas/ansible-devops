@@ -1,0 +1,259 @@
+---
+# Migrate a MongoDB Community Operator (MCO) managed instance to the MongoDB
+# Kubernetes Operator (MCK), in place
+# -----------------------------------------------------------------------------
+# Follows MongoDB's documented migration:
+#   https://github.com/mongodb/mongodb-kubernetes/blob/1.16.0/docs/migration/community-operator-migration.md
+#
+# The existing MongoDBCommunity resource (mas-mongo-ce), its PVCs, its secrets
+# and its TLS configuration are kept.  Only the operator is replaced, and MCK
+# then reconciles the existing resource (this triggers a rolling restart of
+# the mongo pods).  The mongod image/version of the instance is not changed,
+# so MAS keeps using the same MongoCfg.
+#
+# This task is a no-op when there is no community instance in mongodb_namespace
+# or when the instance is already managed by MCK, so it is safe to re-run.
+
+# 1. Check what is currently installed
+# -----------------------------------------------------------------------------
+- name: "community : migrate-to-mck : Lookup existing mongodb instance"
+  kubernetes.core.k8s_info:
+    api_version: mongodbcommunity.mongodb.com/v1
+    kind: MongoDBCommunity
+    name: "{{ mongodb_instance_name }}"
+    namespace: "{{ mongodb_namespace }}"
+  register: migration_mongo_cr
+
+- name: "community : migrate-to-mck : Check which operator manages the instance"
+  include_tasks: tasks/providers/community/check-operator-type.yml
+
+- name: "community : migrate-to-mck : Determine if migration is required"
+  set_fact:
+    mongo_migration_required: "{{ (migration_mongo_cr.resources | length > 0) and (not mongo_operator_is_mck | bool) }}"
+
+- name: "community : migrate-to-mck : Debug properties"
+  debug:
+    msg:
+      - "MongoDb namespace ......................... {{ mongodb_namespace }}"
+      - "MongoDb instance name ..................... {{ mongodb_instance_name }}"
+      - "MongoDb instance found .................... {{ migration_mongo_cr.resources | length > 0 }}"
+      - "MongoDb version ........................... {{ migration_mongo_cr.resources[0].spec.version | default('Not Found', true) if migration_mongo_cr.resources | length > 0 else 'Not Found' }}"
+      - "Managed by MCK ............................ {{ mongo_operator_is_mck }}"
+      - "Migration required ........................ {{ mongo_migration_required }}"
+
+- name: "community : migrate-to-mck : Nothing to migrate"
+  debug:
+    msg: "No MongoDb Community Operator instance requires migration to MCK in namespace {{ mongodb_namespace }}"
+  when: not mongo_migration_required | bool
+
+- name: "community : migrate-to-mck : Migrate to MCK"
+  when: mongo_migration_required | bool
+  block:
+    # 2. Validate the instance can be migrated
+    # -------------------------------------------------------------------------
+    # Only MongoDb 8.0.x instances are migrated.  Older instances must be
+    # brought to 8.0 with the normal update path first.
+    - name: "community : migrate-to-mck : Validate the instance is MongoDb 8.0.x and healthy"
+      assert:
+        that:
+          - migration_mongo_cr.resources[0].spec.version is match('^8[.]0[.]')
+          - migration_mongo_cr.resources[0].status.phase is defined
+          - migration_mongo_cr.resources[0].status.phase == 'Running'
+        fail_msg:
+          - "Only healthy MongoDb 8.0.x instances can be migrated to MCK"
+          - "Found version {{ migration_mongo_cr.resources[0].spec.version }} in phase {{ migration_mongo_cr.resources[0].status.phase | default('Unknown', true) }}"
+
+    - name: "community : migrate-to-mck : Remember current instance state"
+      set_fact:
+        migration_current_version: "{{ migration_mongo_cr.resources[0].spec.version }}"
+
+    # 3. Load the MCK image definitions
+    # -------------------------------------------------------------------------
+    # The MCK operator images are selected the same way as the MCK install:
+    # vars/mck/mongomck_<mongo_extras_version>.yml, where mongo_extras_version is
+    # MONGODB_VERSION when set, otherwise the MongoDb version of the installed
+    # Maximo Operator Catalog (falling back to the newest catalog).
+    - name: "community : migrate-to-mck : Determine version of Maximo Operator Catalog"
+      include_tasks: "{{ role_path }}/../../common_tasks/determine-ibmcatalog-tag.yml"
+
+    - name: "community : migrate-to-mck : Load catalog metadata"
+      when:
+        - mongo_extras_version is not defined or mongo_extras_version == ""
+        - catalog_tag is defined and catalog_tag != ""
+      block:
+        - ibm.mas_devops.get_catalog_info:
+            mas_catalog_version: "{{ catalog_tag }}"
+          register: _mas_catalog
+        - name: "community : migrate-to-mck : Set mongo version to the catalog default"
+          set_fact:
+            mongo_extras_version: "{{ _mas_catalog.mongo_extras_version_default }}"
+
+    - name: "community : migrate-to-mck : Mongo MCK version"
+      debug:
+        msg:
+          - "Maximo Operator Catalog .................. {{ catalog_tag | default('<unknown>') }}"
+          - "Mongo MCK image definitions ............... mongomck_{{ mongo_extras_version | default('<unknown>') }}.yml"
+
+    - name: "community : migrate-to-mck : Check MCK image definitions exist"
+      ansible.builtin.stat:
+        path: "{{ role_path }}/vars/mck/mongomck_{{ mongo_extras_version | default('unknown') }}.yml"
+      register: migration_mck_vars_file
+
+    - name: "community : migrate-to-mck : Validate MCK image definitions exist"
+      assert:
+        that: migration_mck_vars_file.stat.exists
+        fail_msg:
+          - "There are no MCK image definitions for MongoDb version {{ mongo_extras_version | default('<unknown>') }}"
+          - "Expected file vars/mck/mongomck_{{ mongo_extras_version | default('<unknown>') }}.yml in the mongodb role"
+
+    - name: "community : migrate-to-mck : Load MCK image definitions"
+      include_vars:
+        file: "{{ role_path }}/vars/mck/mongomck_{{ mongo_extras_version }}.yml"
+
+    - name: "community : migrate-to-mck : Determine MCK images"
+      vars:
+        _mck_operator: "{{ extra_images | selectattr('name', 'match', '.*/mongodb-kubernetes$') | first }}"
+        _mck_hook: "{{ extra_images | selectattr('name', 'match', '.*/mongodb-kubernetes-operator-version-upgrade-post-start-hook$') | first }}"
+        _mck_agent: "{{ extra_images | selectattr('name', 'match', '.*/mongodb-agent$') | first }}"
+        _mck_readiness: "{{ extra_images | selectattr('name', 'match', '.*/mongodb-kubernetes-readinessprobe$') | first }}"
+        _mck_mongo: "{{ extra_images | selectattr('name', 'match', '.*/mongo$') | first }}"
+      set_fact:
+        mongodb_mck_version: "{{ _mck_operator.tag }}"
+        mongodb_image_registry: "{{ _mck_mongo.registry }}"
+        target_mongodb_operator_image: "{{ _mck_operator.registry }}/{{ _mck_operator.name }}@{{ _mck_operator.digest }}"
+        target_mongodb_operator_version_upgrade_post_start_hook_image: "{{ _mck_hook.registry }}/{{ _mck_hook.name }}@{{ _mck_hook.digest }}"
+        target_mongodb_agent_image: "{{ _mck_agent.registry }}/{{ _mck_agent.name }}@{{ _mck_agent.digest }}"
+        target_mongodb_readinessprobe_image: "{{ _mck_readiness.registry }}/{{ _mck_readiness.name }}@{{ _mck_readiness.digest }}"
+
+    - name: "community : migrate-to-mck : Debug MCK images"
+      debug:
+        msg:
+          - "MCK operator version ...................... {{ mongodb_mck_version }}"
+          - "MCK operator image ........................ {{ target_mongodb_operator_image }}"
+          - "MCK agent image ........................... {{ target_mongodb_agent_image }}"
+
+    # 4. Safety net backup
+    # -------------------------------------------------------------------------
+    # The backup tasks need a MAS instance ID and a backup directory.  The MAS
+    # update pipeline does not provide these, in which case the backup is
+    # skipped and the user is expected to have taken one beforehand.
+    - name: "community : migrate-to-mck : Backup the existing instance"
+      include_tasks: tasks/providers/community/backup.yml
+      when:
+        - mas_backup_dir is defined and mas_backup_dir != ""
+        - mas_instance_id is defined and mas_instance_id != ""
+
+    - name: "community : migrate-to-mck : No backup taken"
+      debug:
+        msg: "WARNING: mas_instance_id and/or mas_backup_dir are not set, so no backup of the MongoDb instance was taken before the migration"
+      when: mas_backup_dir is not defined or mas_backup_dir == "" or mas_instance_id is not defined or mas_instance_id == ""
+
+    - name: "community : migrate-to-mck : Lookup statefulset before migration"
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: StatefulSet
+        name: "{{ mongodb_instance_name }}"
+        namespace: "{{ mongodb_namespace }}"
+      register: migration_sts_before
+
+    # 5. Remove the community operator
+    # -------------------------------------------------------------------------
+    # The community and MCK operators use the same Deployment name but a
+    # different (immutable) selector, so the Deployment must be deleted, not
+    # patched.  Removing the operator does not touch the mongo pods.
+    - name: "community : migrate-to-mck : Remove the MongoDb Community Operator deployment"
+      kubernetes.core.k8s:
+        api_version: apps/v1
+        kind: Deployment
+        name: mongodb-kubernetes-operator
+        namespace: "{{ mongodb_namespace }}"
+        state: absent
+        wait: yes
+
+    # 6. Install MCK
+    # -------------------------------------------------------------------------
+    - name: "community : migrate-to-mck : Install MongoDB MCK CRD"
+      kubernetes.core.k8s:
+        apply: yes
+        template: "templates/mck/{{ mongodb_mck_version }}/crd_mongocommunity.yml.j2"
+
+    - name: "community : migrate-to-mck : Install MongoDB Search CRDs"
+      kubernetes.core.k8s:
+        apply: yes
+        template: "templates/mck/{{ mongodb_mck_version }}/crd_mongosearch.yml.j2"
+
+    - name: "community : migrate-to-mck : Install RBAC"
+      kubernetes.core.k8s:
+        apply: yes
+        template: "templates/mck/{{ mongodb_mck_version }}/rbac.yml.j2"
+
+    - name: "community : migrate-to-mck : Configure anyuid permissions in the MongoDb namespace"
+      shell: |
+        oc adm policy add-scc-to-user anyuid system:serviceaccount:{{ mongodb_namespace }}:default
+        oc adm policy add-scc-to-user anyuid system:serviceaccount:{{ mongodb_namespace }}:mongodb-kubernetes-operator
+        oc adm policy add-scc-to-user anyuid system:serviceaccount:{{ mongodb_namespace }}:mongodb-kubernetes-appdb
+        oc adm policy add-scc-to-user anyuid system:serviceaccount:{{ mongodb_namespace }}:mongodb-database
+
+    - name: "community : migrate-to-mck : Install the MongoDb Kubernetes Operator"
+      kubernetes.core.k8s:
+        apply: yes
+        template: "templates/mck/{{ mongodb_mck_version }}/manager.yml.j2"
+        wait: yes
+        wait_condition:
+          status: "True"
+          type: Available
+
+    # 7. Wait for MCK to take over the existing instance
+    # -------------------------------------------------------------------------
+    # MCK applies new images and service accounts to the statefulset, which
+    # rolls the mongo pods.  Wait for the statefulset revision to change
+    # first, so that the readiness check below does not pass on the old pods.
+    - name: "community : migrate-to-mck : Wait for MCK to update the statefulset"
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: StatefulSet
+        name: "{{ mongodb_instance_name }}"
+        namespace: "{{ mongodb_namespace }}"
+      register: migration_sts_updated
+      until:
+        - migration_sts_updated.resources | length > 0
+        - migration_sts_updated.resources[0].status.updateRevision != migration_sts_before.resources[0].status.updateRevision
+      retries: 20
+      delay: 15 # seconds
+      ignore_errors: true
+
+    - name: "community : migrate-to-mck : Wait for the mongo statefulset to be ready"
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: StatefulSet
+        name: "{{ mongodb_instance_name }}"
+        namespace: "{{ mongodb_namespace }}"
+      register: migration_sts_ready
+      until:
+        - migration_sts_ready.resources | length > 0
+        - migration_sts_ready.resources[0].status.readyReplicas is defined
+        - migration_sts_ready.resources[0].status.readyReplicas == migration_sts_ready.resources[0].spec.replicas
+        - migration_sts_ready.resources[0].status.updatedReplicas is defined
+        - migration_sts_ready.resources[0].status.updatedReplicas == migration_sts_ready.resources[0].spec.replicas
+      retries: 90
+      delay: 20 # seconds
+
+    - name: "community : migrate-to-mck : Wait for the MongoDBCommunity resource to be Running"
+      kubernetes.core.k8s_info:
+        api_version: mongodbcommunity.mongodb.com/v1
+        kind: MongoDBCommunity
+        name: "{{ mongodb_instance_name }}"
+        namespace: "{{ mongodb_namespace }}"
+      register: migration_mongo_cr_after
+      until:
+        - migration_mongo_cr_after.resources | length > 0
+        - migration_mongo_cr_after.resources[0].status.phase is defined
+        - migration_mongo_cr_after.resources[0].status.phase == 'Running'
+        - migration_mongo_cr_after.resources[0].status.version is defined
+        - migration_mongo_cr_after.resources[0].status.version == migration_current_version
+      retries: 60
+      delay: 20 # seconds
+
+    - name: "community : migrate-to-mck : Migration complete"
+      debug:
+        msg: "MongoDb instance {{ mongodb_instance_name }} in namespace {{ mongodb_namespace }} (version {{ migration_current_version }}) is now managed by the MongoDB Kubernetes Operator {{ mongodb_mck_version }}"

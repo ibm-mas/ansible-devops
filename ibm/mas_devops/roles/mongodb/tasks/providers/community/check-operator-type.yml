@@ -1,0 +1,34 @@
+---
+# Determine which operator manages MongoDBCommunity resources in mongodb_namespace
+# -----------------------------------------------------------------------------
+# The MongoDB Community Operator (MCO) and the MongoDB Kubernetes Operator (MCK)
+# both run as a Deployment named "mongodb-kubernetes-operator" and both manage
+# the same MongoDBCommunity resource kind, so the only reliable discriminator is
+# the operator image repository:
+#   .../mongodb/mongodb-kubernetes-operator  -> community operator (MCO)
+#   .../mongodb/mongodb-kubernetes           -> MCK
+#
+# Sets:
+#   mongo_operator_image   : image of the operator ("" when no operator is deployed)
+#   mongo_operator_is_mck  : true when the deployed operator is MCK
+- name: "community : check-operator-type : Lookup mongodb operator deployment"
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: mongodb-kubernetes-operator
+    namespace: "{{ mongodb_namespace }}"
+  register: mongo_operator_deployment
+
+- name: "community : check-operator-type : Determine operator image"
+  set_fact:
+    mongo_operator_image: "{{ mongo_operator_deployment.resources[0].spec.template.spec.containers[0].image if (mongo_operator_deployment.resources | length > 0) else '' }}"
+
+- name: "community : check-operator-type : Determine operator type"
+  set_fact:
+    mongo_operator_is_mck: "{{ mongo_operator_image is regex('/mongodb-kubernetes(@|:|$)') }}"
+
+- name: "community : check-operator-type : Debug operator type"
+  debug:
+    msg:
+      - "MongoDb operator image ....... {{ mongo_operator_image | default('Not Found', true) }}"
+      - "Managed by MCK ............... {{ mongo_operator_is_mck }}"

@@ -12,8 +12,14 @@
   assert:
     that:
       - mongodb_action is defined
-      - mongodb_action in ["none", "install", "uninstall", "backup", "backup-database", "restore-database", "restore"]
-    fail_msg: "mongodb_action property is required and must be one of 'install', 'uninstall', 'backup', 'backup-database','restore-database', 'restore', 'none'"
+      - mongodb_action in ["none", "install", "uninstall", "backup", "backup-database", "restore-database", "restore", "migrate-to-mck"]
+    fail_msg: "mongodb_action property is required and must be one of 'install', 'uninstall', 'backup', 'backup-database','restore-database', 'restore', 'migrate-to-mck', 'none'"
+
+- name: "Fail if migrate-to-mck is used with a provider other than community"
+  assert:
+    that: mongodb_provider == "community"
+    fail_msg: "mongodb_action 'migrate-to-mck' is only supported when mongodb_provider is 'community'"
+  when: mongodb_action == "migrate-to-mck"
 
 # 2. Rotate mongo provider based on weekday
 # -----------------------------------------------------------------------------
@@ -31,8 +37,28 @@
       Saturday: "mck"
       Sunday: "community"
 
-# 3. Run the install / uninstall for specified provider
+# 3. Do not run the community install over an instance that has been migrated to MCK
+# -----------------------------------------------------------------------------
+# After "migrate-to-mck" the instance is managed by the MongoDB Kubernetes
+# Operator.  Running the community install would replace the MCK operator with
+# the (unsupported) community operator.
+- name: "Check which operator manages the existing MongoDb instance"
+  include_tasks: tasks/providers/community/check-operator-type.yml
+  when:
+    - mongodb_provider == "community"
+    - mongodb_action == "install"
+
+- name: "Skip community install as the MongoDb instance is managed by MCK"
+  debug:
+    msg: "WARNING: MongoDb in namespace {{ mongodb_namespace }} is managed by the MongoDB Kubernetes Operator (MCK), so the community install is skipped"
+  when:
+    - mongodb_provider == "community"
+    - mongodb_action == "install"
+    - mongo_operator_is_mck | default(false) | bool
+
+# 4. Run the install / uninstall for specified provider
 # -----------------------------------------------------------------------------
 - include_tasks: "tasks/providers/{{ mongodb_provider }}/{{ mongodb_action }}.yml"
   when:
     - mongodb_action != "none"
+    - not (mongodb_provider == "community" and mongodb_action == "install" and (mongo_operator_is_mck | default(false) | bool))

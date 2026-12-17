@@ -264,12 +264,12 @@ Specifies which operation to perform on the MongoDB instance; valid values are p
 
 Valid values by provider:
 
-- **community**: `install`, `uninstall`, `backup`, `backup-database`, `restore`, `restore-database`
+- **community**: `install`, `uninstall`, `backup`, `backup-database`, `restore`, `restore-database`, `migrate-to-mck`
 - **aws**: `install`, `uninstall`, `docdb_secret_rotate`, `destroy-data`
 - **ibm**: `install`, `uninstall`, `backup`, `restore`, `create-mongo-service-credentials`
 - **atlas**: `install`, `uninstall`, `backup`, `restore`, `restore-database`
 
-Use `install` for initial deployment or updates, `uninstall` to remove the instance, `backup`/`restore` for backup operations (see [Backup and Restore Operations](#backup-and-restore-operations)), `docdb_secret_rotate` to rotate DocumentDB credentials (aws only), and `create-mongo-service-credentials` to generate service credentials (ibm only).
+Use `install` for initial deployment or updates, `uninstall` to remove the instance, `backup`/`restore` for backup operations (see [Backup and Restore Operations](#backup-and-restore-operations)), `migrate-to-mck` to move a community instance onto the MongoDB Kubernetes Operator (see [Migrate to MCK](#migrate-to-the-mongodb-kubernetes-operator-mck)), `docdb_secret_rotate` to rotate DocumentDB credentials (aws only), and `create-mongo-service-credentials` to generate service credentials (ibm only).
 
 !!! warning
     Destructive actions like `uninstall` and `destroy-data` permanently delete data and cannot be undone. Always back up data before performing destructive operations.
@@ -431,6 +431,25 @@ Confirmation flag (`true` or `false`) to upgrade MongoDB from version 7 to versi
 - Default: `false`
 
 When `true` and [`mongodb_version`](#mongodb_version) is set to an 8.x version, triggers the upgrade from 7.x to 8.x — a one-way operation that cannot be reversed without restoring from backup. Always back up before upgrading and review the MongoDB 8.0 release notes for breaking changes.
+
+### Migrate to the MongoDB Kubernetes Operator (MCK)
+
+The MongoDB Community Operator is out of support. Set [`mongodb_action`](#mongodb_action) to `migrate-to-mck` (with `mongodb_provider=community`) to move an existing instance onto the MongoDB Kubernetes Operator (MCK), following [MongoDB's community operator migration guide](https://github.com/mongodb/mongodb-kubernetes/blob/1.16.0/docs/migration/community-operator-migration.md).
+
+The migration is performed in place:
+
+- The existing `mas-mongo-ce` `MongoDBCommunity` resource, its persistent volumes, secrets and TLS configuration are kept, so the MAS `MongoCfg` does not change and no data is copied.
+- The community operator deployment is removed and the MCK CRDs, RBAC and operator are installed in [`mongodb_namespace`](#mongodb_namespace). MCK then reconciles the existing instance, which triggers a **rolling restart** of the MongoDB pods.
+- The MCK operator images come from `vars/mck/mongomck_<version>.yml`, selected exactly as for a `mongodb_provider=mck` install: [`mongodb_version`](#mongodb_version) when set, otherwise the MongoDB version of the installed Maximo Operator Catalog (or the newest catalog if it can't be determined). The action fails with a clear message if that file does not exist.
+- The MongoDB server image and version of the instance are not changed.
+- The action does nothing when there is no community instance in the namespace, or when the instance is already managed by MCK, so it is safe to run more than once.
+- Only healthy (`Running`) MongoDB 8.0.x instances are migrated. Older instances must be updated to 8.0 first.
+- A backup is taken first when both [`mas_instance_id`](#mas_instance_id) and [`mas_backup_dir`](#mas_backup_dir) are set. Otherwise the migration continues without one, so take a backup beforehand (see [Backup and Restore Operations](#backup-and-restore-operations)).
+
+After migration the community `install` action detects that the instance is managed by MCK (from the image of the `mongodb-kubernetes-operator` deployment) and is skipped with a warning, so a later `mas update` does not replace the MCK operator.
+
+!!! warning
+    Rolling back to the community operator after the migration is not supported. Restore from the backup if you need to revert.
 
 ### Backup and Restore (CE Operator)
 
