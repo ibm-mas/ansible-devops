@@ -2,8 +2,12 @@
 # Replace the operator with the head of another channel.
 # Required var: target_channel
 # The subscription and CSV are removed (the CRDs and the Kafka resources are left untouched) and the
-# subscription is re-created, because OLM does not reliably install the new CSV when only the channel
-# of an existing subscription is changed.
+# subscription is re-created, because OLM does not install the new CSV when only the channel of an existing
+# subscription is changed: the installed Strimzi CSV is not an entry of the new channel (for example 0.45.1 is not in
+# strimzi-0.46.x and 0.49.1 is not in strimzi-1.x), so OLM has no upgrade path and creates no install plan.
+# The new subscription is created with apply_subscription and waited on with wait_for_subscription_approval, so the
+# approval mode comes from OLM_APPROVAL_MODE like everywhere else: under Manual the pending install plan is displayed
+# and the role waits for it to be approved out-of-band.
 - name: "strimzi-switch-channel : Lookup the package manifest"
   kubernetes.core.k8s_info:
     api_version: packages.operators.coreos.com/v1
@@ -56,18 +60,10 @@
     catalog_source: "{{ _sw_manifest.resources[0].status.catalogSource }}"
     catalog_source_namespace: "{{ _sw_manifest.resources[0].status.catalogSourceNamespace }}"
 
-- name: "strimzi-switch-channel : Wait for the new operator CSV to succeed (up to 10 minutes)"
-  kubernetes.core.k8s_info:
-    api_version: operators.coreos.com/v1alpha1
-    kind: Subscription
+# In both modes this returns once the subscription has reached the head of the new channel
+- name: "strimzi-switch-channel : Wait for install plan approval"
+  ibm.mas_devops.wait_for_subscription_approval:
     namespace: "{{ kafka_namespace }}"
-    name: "{{ kafka_operator_name }}"
-  register: _sw_new_sub
-  until:
-    - _sw_new_sub.resources | length > 0
-    - _sw_new_sub.resources[0].status.installedCSV is defined
-    - _sw_new_sub.resources[0].status.state | default('') == 'AtLatestKnown'
-  retries: 60
-  delay: 10
+    package_name: "{{ kafka_operator_name }}"
 
 - include_tasks: tasks/provider/redhat/strimzi-get-operator-version.yml
