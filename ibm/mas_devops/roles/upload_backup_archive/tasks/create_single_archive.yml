@@ -1,0 +1,64 @@
+---
+# Create the archive for a single backup directory (item), splitting it into parts if needed
+- name: "Set archive path for {{ item }}"
+  ansible.builtin.set_fact:
+    single_archive_path: "{{ backup_temp_dir }}/mas-{{ mas_instance_id }}-{{ item }}.tar.gz"
+    split_archives: "{{ (archive_split_size | string) not in ['', '0'] }}"
+
+- name: "Create tar.gz archive for {{ item }}"
+  ansible.builtin.command:
+    cmd: "tar -czf {{ single_archive_path }} -C {{ mas_backup_dir }} {{ item }}"
+  register: tar_results
+  changed_when: tar_results.rc == 0
+  when: not split_archives
+
+- name: "Add {{ item }} archive to the list of files to upload"
+  ansible.builtin.set_fact:
+    backup_archives: "{{ backup_archives + [single_archive_path] }}"
+  when: not split_archives
+
+- name: "Create tar.gz archive for {{ item }}, split into parts of {{ archive_split_size }}"
+  when: split_archives
+  block:
+    # Streaming straight into split avoids needing disk space for both the archive and its parts
+    - name: "Stream tar.gz archive into split parts"
+      ansible.builtin.shell:
+        cmd: "set -o pipefail; tar -czf - -C {{ mas_backup_dir }} {{ item }} | split -b {{ archive_split_size }} -d -a 3 - {{ single_archive_path }}.part-"
+        executable: /bin/bash
+      register: split_results
+      changed_when: split_results.rc == 0
+
+    - name: "Find parts of {{ item }} archive"
+      ansible.builtin.find:
+        paths: "{{ backup_temp_dir }}"
+        patterns: "{{ single_archive_path | basename }}.part-*"
+      register: split_parts
+
+    - name: "Fail if no parts were created for {{ item }}"
+      ansible.builtin.fail:
+        msg: "No parts were created for {{ single_archive_path }}"
+      when: split_parts.files | length == 0
+
+    # Only one part means the archive fits in a single file, so keep the plain .tar.gz name
+    - name: "Rename the only part of {{ item }} to a plain archive"
+      ansible.builtin.command:
+        cmd: "mv {{ split_parts.files[0].path }} {{ single_archive_path }}"
+      changed_when: true
+      when: split_parts.files | length == 1
+
+    - name: "Add {{ item }} archive to the list of files to upload"
+      ansible.builtin.set_fact:
+        backup_archives: "{{ backup_archives + [single_archive_path] }}"
+      when: split_parts.files | length == 1
+
+    - name: "Write manifest of {{ item }} parts"
+      ansible.builtin.copy:
+        dest: "{{ single_archive_path }}.parts"
+        content: "{{ split_parts.files | map(attribute='path') | map('basename') | sort | join('\n') }}\n"
+        mode: '0644'
+      when: split_parts.files | length > 1
+
+    - name: "Add {{ item }} parts and manifest to the list of files to upload"
+      ansible.builtin.set_fact:
+        backup_archives: "{{ backup_archives + (split_parts.files | map(attribute='path') | sort | list) + [single_archive_path + '.parts'] }}"
+      when: split_parts.files | length > 1
