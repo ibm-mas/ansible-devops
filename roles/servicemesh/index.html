@@ -807,6 +807,61 @@
 <td>No</td>
 <td><code>install</code></td>
 </tr>
+<tr>
+<td><a href="#servicemesh_channel"><code>servicemesh_channel</code></a></td>
+<td>No</td>
+<td><code>stable-3.5</code></td>
+</tr>
+<tr>
+<td><a href="#servicemesh_starting_csv"><code>servicemesh_starting_csv</code></a></td>
+<td>No</td>
+<td><code>servicemeshoperator3.v3.5.0</code></td>
+</tr>
+<tr>
+<td><a href="#servicemesh_min_ocp_version"><code>servicemesh_min_ocp_version</code></a></td>
+<td>No</td>
+<td><code>4.20</code></td>
+</tr>
+<tr>
+<td><a href="#servicemesh_namespace"><code>servicemesh_namespace</code></a></td>
+<td>No</td>
+<td><code>istio-system</code></td>
+</tr>
+<tr>
+<td><a href="#servicemesh_cni_namespace"><code>servicemesh_cni_namespace</code></a></td>
+<td>No</td>
+<td><code>istio-cni</code></td>
+</tr>
+<tr>
+<td><a href="#istio_version"><code>istio_version</code></a></td>
+<td>No</td>
+<td><code>v1.31.1</code></td>
+</tr>
+<tr>
+<td><a href="#servicemesh_catalog_source"><code>servicemesh_catalog_source</code></a></td>
+<td>No</td>
+<td>Detected from the PackageManifest</td>
+</tr>
+<tr>
+<td><a href="#servicemesh_catalog_source_namespace"><code>servicemesh_catalog_source_namespace</code></a></td>
+<td>No</td>
+<td><code>openshift-marketplace</code></td>
+</tr>
+<tr>
+<td><a href="#install_kiali"><code>install_kiali</code></a></td>
+<td>No</td>
+<td><code>false</code></td>
+</tr>
+<tr>
+<td><a href="#kiali_channel"><code>kiali_channel</code></a></td>
+<td>No</td>
+<td><code>stable</code></td>
+</tr>
+<tr>
+<td><a href="#kiali_starting_csv"><code>kiali_starting_csv</code></a></td>
+<td>No</td>
+<td><code>kiali-operator.v2.33.1</code></td>
+</tr>
 </tbody>
 </table>
 <h3 id="service-mesh-configuration">Service Mesh Configuration<a class="headerlink" href="#service-mesh-configuration" title="Permanent link">¤</a></h3>
@@ -817,7 +872,92 @@
 <li>Environment Variable: <code>SERVICEMESH_ACTION</code></li>
 <li>Default: <code>install</code></li>
 </ul>
-<p>Valid values are <code>install</code> (deploy the Service Mesh operator and instance, the default), <code>install-kiali</code> (deploy the Service Mesh operator and instance together with the Kiali monitoring component), and <code>uninstall</code> (remove the Service Mesh and Kiali operators and instances). The catalog channel for both Service Mesh and Kiali can be pinned via the <code>servicemesh_channel</code> and <code>kiali_channel</code> properties, which use the operator defaults when not provided. Install plan approval follows the collection-wide <code>OLM_APPROVAL_MODE</code> (see <a href="https://ibm-mas.github.io/ansible-devops/olm-manual-approvals/">OLM Manual Install Plan Approvals</a>).</p>
+<p>Valid values are <code>install</code> (deploy the Service Mesh operator and instance, the default; the Kiali operator and instance are also deployed when <code>install_kiali</code> is set to <code>true</code>, either as a playbook variable or through the <code>INSTALL_KIALI</code> environment variable), <code>install-kiali</code> (deploy only the Kiali operator and instance, without installing Service Mesh), and <code>uninstall</code> (remove the Service Mesh and Kiali operators and instances). The catalog channel for both Service Mesh and Kiali can be pinned via the <code>servicemesh_channel</code> and <code>kiali_channel</code> properties, which use the operator defaults when not provided. Install plan approval follows the collection-wide <code>OLM_APPROVAL_MODE</code> (see <a href="https://ibm-mas.github.io/ansible-devops/olm-manual-approvals/">OLM Manual Install Plan Approvals</a>).</p>
+<h4 id="servicemesh_channel">servicemesh_channel<a class="headerlink" href="#servicemesh_channel" title="Permanent link">¤</a></h4>
+<p>OLM subscription channel for the Service Mesh operator.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>SERVICEMESH_CHANNEL</code></li>
+<li>Default: <code>stable-3.5</code></li>
+</ul>
+<h4 id="servicemesh_starting_csv">servicemesh_starting_csv<a class="headerlink" href="#servicemesh_starting_csv" title="Permanent link">¤</a></h4>
+<p>Starting ClusterServiceVersion (CSV) for the Service Mesh operator subscription.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>SERVICEMESH_CSV</code></li>
+<li>Default: <code>servicemeshoperator3.v3.5.0</code></li>
+</ul>
+<h4 id="servicemesh_min_ocp_version">servicemesh_min_ocp_version<a class="headerlink" href="#servicemesh_min_ocp_version" title="Permanent link">¤</a></h4>
+<p>Minimum OpenShift version required by the selected Service Mesh channel. The role fails immediately, before subscribing to the operator, when the cluster is running an older version.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>SERVICEMESH_MIN_OCP_VERSION</code></li>
+<li>Default: <code>4.20</code></li>
+</ul>
+<p>Service Mesh 3.4 and 3.5 are only supported on OpenShift 4.20 and later. Service Mesh 3.2 and 3.3 support OpenShift 4.18 and later, so lower this value when pinning one of those channels.</p>
+<h4 id="servicemesh_namespace">servicemesh_namespace<a class="headerlink" href="#servicemesh_namespace" title="Permanent link">¤</a></h4>
+<p>Namespace where the Istio control plane (and the Kiali instance) is deployed.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>SERVICEMESH_NAMESPACE</code></li>
+<li>Default: <code>istio-system</code></li>
+</ul>
+<p>The namespace is created by the <code>install</code> action and deleted by the <code>uninstall</code> action.</p>
+<h4 id="servicemesh_cni_namespace">servicemesh_cni_namespace<a class="headerlink" href="#servicemesh_cni_namespace" title="Permanent link">¤</a></h4>
+<p>Namespace where the Istio CNI plugin is deployed.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>SERVICEMESH_CNI_NAMESPACE</code></li>
+<li>Default: <code>istio-cni</code></li>
+</ul>
+<p>The namespace is created by the <code>install</code> action and deleted by the <code>uninstall</code> action.</p>
+<h4 id="istio_version">istio_version<a class="headerlink" href="#istio_version" title="Permanent link">¤</a></h4>
+<p>Istio version used for the IstioCNI resource.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>ISTIO_VERSION</code></li>
+<li>Default: <code>v1.31.1</code></li>
+</ul>
+<h3 id="catalog-source">Catalog Source<a class="headerlink" href="#catalog-source" title="Permanent link">¤</a></h3>
+<h4 id="servicemesh_catalog_source">servicemesh_catalog_source<a class="headerlink" href="#servicemesh_catalog_source" title="Permanent link">¤</a></h4>
+<p>Catalog source to install the Service Mesh and Kiali operators from.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>SERVICEMESH_CATALOG_SOURCE</code></li>
+<li>Default: detected from the PackageManifest</li>
+</ul>
+<p>When left empty, the catalog is detected from the PackageManifest, so the role works with the built-in <code>redhat-operators</code> catalog and with a mirrored catalog on a disconnected (airgap) cluster.</p>
+<h4 id="servicemesh_catalog_source_namespace">servicemesh_catalog_source_namespace<a class="headerlink" href="#servicemesh_catalog_source_namespace" title="Permanent link">¤</a></h4>
+<p>Namespace of the catalog source used for the Service Mesh and Kiali operators.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>SERVICEMESH_CATALOG_SOURCE_NAMESPACE</code></li>
+<li>Default: <code>openshift-marketplace</code></li>
+</ul>
+<p>The role waits for the <code>servicemeshoperator3</code> and <code>kiali-ossm</code> PackageManifests in this namespace before creating the subscriptions.</p>
+<h3 id="kiali-configuration">Kiali Configuration<a class="headerlink" href="#kiali-configuration" title="Permanent link">¤</a></h3>
+<h4 id="install_kiali">install_kiali<a class="headerlink" href="#install_kiali" title="Permanent link">¤</a></h4>
+<p>Whether the <code>install</code> action also deploys the Kiali operator and instance.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>INSTALL_KIALI</code></li>
+<li>Default: <code>false</code></li>
+</ul>
+<p>Has no effect on the <code>install-kiali</code> action, which always deploys Kiali.</p>
+<h4 id="kiali_channel">kiali_channel<a class="headerlink" href="#kiali_channel" title="Permanent link">¤</a></h4>
+<p>OLM subscription channel for the Kiali operator.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>KIALI_CHANNEL</code></li>
+<li>Default: <code>stable</code></li>
+</ul>
+<h4 id="kiali_starting_csv">kiali_starting_csv<a class="headerlink" href="#kiali_starting_csv" title="Permanent link">¤</a></h4>
+<p>Starting ClusterServiceVersion (CSV) for the Kiali operator subscription.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>KIALI_CSV</code></li>
+<li>Default: <code>kiali-operator.v2.33.1</code></li>
+</ul>
 <h2 id="example-playbook">Example Playbook<a class="headerlink" href="#example-playbook" title="Permanent link">¤</a></h2>
 <pre><code class="language-yaml">- hosts: localhost
   vars:
@@ -876,6 +1016,16 @@
                       <li class="md-toc__item">
                         <a href="#service-mesh-configuration" class="md-toc__link" data-md-level="2">
                           Service Mesh Configuration
+                        </a>
+                      </li>
+                      <li class="md-toc__item">
+                        <a href="#catalog-source" class="md-toc__link" data-md-level="2">
+                          Catalog Source
+                        </a>
+                      </li>
+                      <li class="md-toc__item">
+                        <a href="#kiali-configuration" class="md-toc__link" data-md-level="2">
+                          Kiali Configuration
                         </a>
                       </li>
                   </ul>

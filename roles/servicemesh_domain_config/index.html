@@ -791,7 +791,10 @@
           <div class="rst-content">
             
             <h1 id="servicemesh_domain_config">servicemesh_domain_config<a class="headerlink" href="#servicemesh_domain_config" title="Permanent link">¤</a></h1>
-<p>Configures Routes, Services, Gateway deployments and Istio configuration to route external requests to MAS Core through an installed <a href="https://docs.redhat.com/en/documentation/red_hat_openshift_service_mesh">Red Hat OpenShift Service Mesh</a> instance.</p>
+<p>Configures Routes, Services, Gateway deployments and Istio configuration to route external requests to MAS through an installed <a href="https://docs.redhat.com/en/documentation/red_hat_openshift_service_mesh">Red Hat OpenShift Service Mesh</a> instance.</p>
+<p>This role is <strong>standalone</strong>: it is not run by the MAS install pipelines. Run it yourself, after MAS has been installed with Service Mesh enabled (<code>mas_use_service_mesh=true</code>, which implies <code>mas_manual_route_mgmt=true</code>) and Red Hat OpenShift Service Mesh has been installed (see the <code>servicemesh</code> role). It can also be run against an existing MAS instance.</p>
+<p>The role reads the <code>routeref-*</code> ConfigMaps that MAS creates in each application namespace (because MAS does not create Routes when manual route management is enabled) and, for each one, creates a gateway Deployment, Service, Istio Gateway, VirtualService and OpenShift Route in the gateway namespace. It also applies the mesh observability resources (Telemetry, istiod ServiceMonitor, istio-proxy PodMonitors and Kiali monitoring access) and the NetworkPolicies required by the mesh.</p>
+<p>The role fails if no Istio control plane is found in <code>servicemesh_namespace</code>, or if it is not <code>Ready</code>.</p>
 <h2 id="role-variables">Role Variables<a class="headerlink" href="#role-variables" title="Permanent link">¤</a></h2>
 <table>
 <thead>
@@ -803,14 +806,24 @@
 </thead>
 <tbody>
 <tr>
-<td><a href="#mas_domain"><code>mas_domain</code></a></td>
+<td><a href="#mas_instance"><code>mas_instance</code></a></td>
 <td>Yes</td>
 <td>None</td>
 </tr>
 <tr>
-<td><a href="#mas_instance"><code>mas_instance</code></a></td>
-<td>Yes</td>
+<td><a href="#mas_domain"><code>mas_domain</code></a></td>
+<td>No</td>
 <td>None</td>
+</tr>
+<tr>
+<td><a href="#mas_app_id"><code>mas_app_id</code></a></td>
+<td>No</td>
+<td>All MAS namespaces</td>
+</tr>
+<tr>
+<td><a href="#servicemesh_namespace"><code>servicemesh_namespace</code></a></td>
+<td>No</td>
+<td><code>istio-system</code></td>
 </tr>
 <tr>
 <td><a href="#servicemesh_gateway_namespace"><code>servicemesh_gateway_namespace</code></a></td>
@@ -823,10 +836,18 @@
 <h4 id="mas_domain">mas_domain<a class="headerlink" href="#mas_domain" title="Permanent link">¤</a></h4>
 <p>The external domain URL for which request handling will be configured.</p>
 <ul>
-<li><strong>Required</strong></li>
+<li><strong>Optional</strong></li>
 <li>Environment Variable: <code>MAS_DOMAIN</code></li>
-<li>Default: None</li>
+<li>Default: None but task resolves MAS_DOMAIN as <code>{mas_instance}.{cluster ingress domain}</code> from <code>ingresses.config.openshift.io/cluster</code></li>
 </ul>
+<h4 id="mas_app_id">mas_app_id<a class="headerlink" href="#mas_app_id" title="Permanent link">¤</a></h4>
+<p>Limit the configuration to a single MAS application namespace (<code>mas-{mas_instance}-{mas_app_id}</code>), for example <code>manage</code> or <code>core</code>.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>MAS_APP_ID</code></li>
+<li>Default: None (the <code>core</code>, <code>facilities</code>, <code>iot</code>, <code>manage</code>, <code>monitor</code>, <code>optimizer</code> and <code>predict</code> namespaces are all configured)</li>
+</ul>
+<p>Namespaces that have no <code>routeref-*</code> ConfigMaps are skipped.</p>
 <h4 id="mas_instance">mas_instance<a class="headerlink" href="#mas_instance" title="Permanent link">¤</a></h4>
 <p>The instance of MAS to which requests will be routed.</p>
 <ul>
@@ -835,6 +856,13 @@
 <li>Default: None</li>
 </ul>
 <p>The <code>domain</code> specified in this MAS instance must match <code>mas_domain</code>, or requests will be incorrectly routed. Multiple MAS instances may be configured on a cluster with the same domain, allowing traffic to a domain to be switched from one instance to another.</p>
+<h4 id="servicemesh_namespace">servicemesh_namespace<a class="headerlink" href="#servicemesh_namespace" title="Permanent link">¤</a></h4>
+<p>The namespace in which the Istio control plane is deployed.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>SERVICEMESH_NAMESPACE</code></li>
+<li>Default: <code>istio-system</code></li>
+</ul>
 <h4 id="servicemesh_gateway_namespace">servicemesh_gateway_namespace<a class="headerlink" href="#servicemesh_gateway_namespace" title="Permanent link">¤</a></h4>
 <p>The namespace into which the service mesh domain configuration will be installed.</p>
 <ul>
