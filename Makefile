@@ -28,7 +28,14 @@ clean:
 # packaging is never blocked by it; it is enforced in CI instead
 # (.github/workflows/lint.yml).
 
-LINT_COLLECTIONS_PATH ?= $(HOME)/.ansible/lint-collections
+# Linting is fully contained within the repo: all ansible state (collection
+# install, galaxy cache, ansible-lint cache) lives under tmp/lint, which is
+# gitignored (see '/tmp' in .gitignore). ANSIBLE_HOME is redirected so that
+# ~/.ansible is neither read nor written -- in particular a stale
+# ibm.mas_devops install there must not leak into module resolution, and
+# ansible-lint must not auto-install anything into the default path.
+LINT_HOME ?= tmp/lint
+LINT_COLLECTIONS_PATH ?= $(LINT_HOME)/collections
 
 .PHONY: dev-deps lint lint-python lint-yaml lint-ansible lint-collection-deps
 
@@ -44,16 +51,24 @@ lint-python:
 	ruff check ibm/mas_devops
 
 lint-collection-deps:
-	mkdir -p $(LINT_COLLECTIONS_PATH)
-	ansible-galaxy collection build --output-path /tmp ibm/mas_devops --force
+	mkdir -p $(LINT_HOME)/home $(LINT_COLLECTIONS_PATH)
+	# ansible-lint lints the source tree directly; this build + install only
+	# exists so that module FQCNs (this collection's own modules and its
+	# galaxy.yml dependencies) can be resolved during args/syntax-check
+	# validation. It is rebuilt from source on every run, so the installed
+	# copy can never go stale. Dependencies are installed once and cached.
+	ansible-galaxy collection build --output-path $(LINT_HOME) ibm/mas_devops --force
 	# ibm.cloudcollection (<1.52) declares requires_ansible <2.11 while this
 	# collection itself requires ansible >= 2.20, so the version-mismatch check
 	# is metadata-only noise here and is deliberately ignored for the lint install
-	ANSIBLE_COLLECTIONS_PATH=$(LINT_COLLECTIONS_PATH) ANSIBLE_COLLECTIONS_ON_ANSIBLE_VERSION_MISMATCH=ignore \
-		ansible-galaxy collection install /tmp/ibm-mas_devops-*.tar.gz -p $(LINT_COLLECTIONS_PATH) --force
+	ANSIBLE_HOME=$(CURDIR)/$(LINT_HOME)/home \
+	ANSIBLE_COLLECTIONS_PATH=$(CURDIR)/$(LINT_COLLECTIONS_PATH) ANSIBLE_COLLECTIONS_ON_ANSIBLE_VERSION_MISMATCH=ignore \
+		ansible-galaxy collection install $(LINT_HOME)/ibm-mas_devops-*.tar.gz -p $(LINT_COLLECTIONS_PATH) --force
 
 lint-ansible: lint-collection-deps
-	ANSIBLE_COLLECTIONS_PATH=$(LINT_COLLECTIONS_PATH) ansible-lint -c .config/ansible-lint.yml ibm/mas_devops/roles ibm/mas_devops/playbooks
+	ANSIBLE_HOME=$(CURDIR)/$(LINT_HOME)/home XDG_CACHE_HOME=$(CURDIR)/$(LINT_HOME)/cache \
+	ANSIBLE_COLLECTIONS_PATH=$(CURDIR)/$(LINT_COLLECTIONS_PATH) \
+		ansible-lint -c .config/ansible-lint.yml ibm/mas_devops/roles ibm/mas_devops/playbooks
 
 
 # Python Package Documentation

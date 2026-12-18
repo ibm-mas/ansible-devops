@@ -21,6 +21,7 @@ resources in other namespace when provided the backup archive generated from
 | [`mas_backup_dir`](#mas_backup_dir) | Yes | None |
 | [`suite_backup_version`](#suite_backup_version) | Yes | None |
 | [`mas_domain`](#mas_domain) | No | `NO_OVERRIDE` |
+| [`mas_appcfg_storage_class`](#mas_appcfg_storage_class) | No | `NO_OVERRIDE` |
 | [`include_sls_from_backup`](#include_sls_from_backup) | No | `true` |
 | [`sls_url`](#sls_url) | No | `NO_OVERRIDE` |
 | [`sls_cfg_file`](#sls_cfg_file) | Conditional | None |
@@ -67,6 +68,18 @@ The domain to use for the MAS Suite instance — for example `mydomain.example.c
 - Default: `NO_OVERRIDE` (uses value from backup)
 
 Use to change the domain when restoring to a different cluster; when not provided, the domain from the backup is used.
+
+### Storage Class Override
+
+#### mas_appcfg_storage_class
+
+The storage class to set on the AppCfg persistent volume (`spec.config.persistentVolume.storageClassName`) — for example `ocs-storagecluster-cephfs`.
+
+- **Optional**
+- Environment Variable: `MAS_APPCFG_STORAGE_CLASS`
+- Default: `NO_OVERRIDE` (uses value from backup)
+
+Use when restoring to a different cluster that does not provide the storage class recorded in the backup; otherwise the AppCfg PVC is recreated with the source cluster's storage class. The AppCfg volume is normally a ReadWriteMany (RWX) volume, so provide an RWX-capable storage class. Only applies when the backup contains an AppCfg resource (MAS 9.1 and later).
 
 ### SLS Configuration
 
@@ -157,7 +170,7 @@ The MAS Core restore operation performs the following steps in sequence:
 9. **MAS Configuration Resources**: Restores all config.mas.ibm.com resources with optional overrides:
    - BasCfg (if `include_dro_from_backup` is true, with optional `bas_url` override)
    - SlsCfg (if `include_sls_from_backup` is true, with optional `sls_url` override)
-   - AppCfg, IDPCfg, JdbcCfg, KafkaCfg, MongoCfg, ObjectStorageCfg, etc.
+   - AppCfg (with optional `mas_appcfg_storage_class` override), IDPCfg, JdbcCfg, KafkaCfg, MongoCfg, ObjectStorageCfg, etc.
 10. **MAS Internal Resources**: Restores CoreIDP resources
 11. **Suite Restoration**: Restores the Suite CR with optional `mas_domain` override
 12. **Suite Wait**: Waits for Suite to be ready (up to 60 minutes)
@@ -172,6 +185,11 @@ The restore process supports several override options to adapt the backup to a n
 
 - Use `mas_domain` to change the domain when restoring to a different cluster
 - Default: Uses the domain from the backup
+
+**Storage Class Override:**
+
+- Use `mas_appcfg_storage_class` to change the storage class of the AppCfg persistent volume when restoring to a cluster with different storage classes
+- Default: Uses the storage class from the backup
 
 **SLS Configuration:**
 
@@ -200,6 +218,7 @@ The restore process supports several override options to adapt the backup to a n
 - Restoring with new SLS service (set `include_sls_from_backup=false`)
 - Restoring with new DRO service (set `include_dro_from_backup=false`)
 - Restoring to cluster with different domain (use `mas_domain` override)
+- Restoring to cluster with different storage classes (use `mas_appcfg_storage_class` override)
 
 ### Important Considerations
 

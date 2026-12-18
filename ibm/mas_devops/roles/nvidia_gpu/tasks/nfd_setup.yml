@@ -82,14 +82,12 @@
         wait_timeout: 60 #subsequent tasks will fail if the CRD isn't fully created
 
     - name: "Create nfd subscription"
-      kubernetes.core.k8s:
-        apply: yes
-        template: "templates/nfd-subscription.yml.j2"
-        wait: yes
-        wait_timeout: 300
-        wait_condition:
-          type: "CatalogSourcesUnhealthy"
-          status: "False"
+      ibm.mas_devops.apply_subscription:
+        namespace: "{{ nfd_namespace }}"
+        package_name: nfd
+        package_channel: "{{ nfd_channel }}"
+        catalog_source: "{{ nfd_source }}"
+        catalog_source_namespace: "{{ nfd_source_namespace }}"
 
     - name: "Wait until NodeFeatureDiscoveries CRD is available"
       include_tasks: "{{ role_path }}/../../common_tasks/wait_for_crd.yml"

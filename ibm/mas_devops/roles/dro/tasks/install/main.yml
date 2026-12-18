@@ -126,10 +126,12 @@
   when: (imo_subscription.resources is defined) and (imo_subscription.resources | length == 0)
 
 - name: Create Subscription ibm_metrics_operator
-  kubernetes.core.k8s:
-    template: "templates/subscription/imo_subscription.yml"
-    wait: yes
-    wait_timeout: 60
+  ibm.mas_devops.apply_subscription:
+    namespace: "{{ dro_namespace }}"
+    package_name: ibm-metrics-operator
+    package_channel: stable
+    catalog_source: "{{ imo_source }}"
+    catalog_source_namespace: "{{ imo_source_namespace }}"
   when: (imo_subscription.resources is defined) and (imo_subscription.resources | length == 0)
 
 # 9. Install ibm-data-reporter-operator
@@ -165,10 +167,12 @@
     dro_default_channel: "{{ dro_manifest.resources[0].status.defaultChannel }}"
 
 - name: "Create Subscription ibm-data-reporter-operator"
-  kubernetes.core.k8s:
-    template: "templates/subscription/dro_subscription.yml"
-    wait: yes
-    wait_timeout: 60
+  ibm.mas_devops.apply_subscription:
+    namespace: "{{ dro_namespace }}"
+    package_name: ibm-data-reporter-operator
+    package_channel: stable
+    catalog_source: "{{ dro_source }}"
+    catalog_source_namespace: "{{ dro_source_namespace }}"
   when: (dro_subscription.resources is defined) and (dro_subscription.resources | length == 0)
 
 # 10. Wait until the marketplaceconfigs CRD is available

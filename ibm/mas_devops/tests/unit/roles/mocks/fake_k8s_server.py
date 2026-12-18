@@ -7,6 +7,7 @@ state, routing, and developer-facing add_* methods live in the mixin modules:
   operators.py  -- OLM resources (Subscription, ClusterServiceVersion, InstallPlan)
   workloads.py  -- Core v1 and RBAC resources (ServiceAccount, ConfigMap, Secret,
                    Role, RoleBinding)
+  cpd.py        -- Cloud Pak for Data resources (Ibmcpd, WS, WmlBase, AnalyticsEngine)
 
 Usage::
 
@@ -34,6 +35,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse
 
 import aiservice
+import cpd
 import operators
 import rbac
 import workloads
@@ -54,8 +56,10 @@ _API_GROUPS = {
     "apiVersion": "v1",
     "groups": [
         operators.API_GROUP_LIST_ENTRY,
+        operators.PACKAGES_API_GROUP_LIST_ENTRY,
         rbac.API_GROUP_LIST_ENTRY,
         aiservice.API_GROUP_LIST_ENTRY,
+        *cpd.API_GROUP_LIST_ENTRIES,
     ],
 }
 
@@ -101,6 +105,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, operators.RESOURCE_LIST)
         elif path == "/apis/operators.coreos.com/v2":
             self._send_json(200, operators.RESOURCE_LIST_V2)
+        elif path == "/apis/packages.operators.coreos.com":
+            self._send_json(200, operators.PACKAGES_API_GROUP)
+        elif path == "/apis/packages.operators.coreos.com/v1":
+            self._send_json(200, operators.PACKAGES_RESOURCE_LIST)
         elif path == "/apis/rbac.authorization.k8s.io":
             self._send_json(200, rbac.API_GROUP)
         elif path == "/apis/rbac.authorization.k8s.io/v1":
@@ -109,6 +117,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, aiservice.API_GROUP)
         elif path == "/apis/aiservice.ibm.com/v1":
             self._send_json(200, aiservice.RESOURCE_LIST)
+        elif path in cpd.DISCOVERY_ROUTES:
+            self._send_json(200, cpd.DISCOVERY_ROUTES[path])
         else:
             self._route_resource_get(path)
 
@@ -204,7 +214,7 @@ class _Handler(BaseHTTPRequestHandler):
 # ---------------------------------------------------------------------------
 
 
-class FakeKubernetesServer(operators.OperatorsMixin, workloads.WorkloadsMixin, rbac.RbacMixin, aiservice.AIServiceMixin):
+class FakeKubernetesServer(operators.OperatorsMixin, workloads.WorkloadsMixin, rbac.RbacMixin, aiservice.AIServiceMixin, cpd.CpdMixin):
     """
     A lightweight fake Kubernetes API server for Ansible role unit testing.
 
@@ -213,6 +223,7 @@ class FakeKubernetesServer(operators.OperatorsMixin, workloads.WorkloadsMixin, r
       - workloads.WorkloadsMixin  (ServiceAccount, ConfigMap, Secret)
       - rbac.RbacMixin            (Role, RoleBinding)
       - aiservice.AIServiceMixin  (AIServiceTenant)
+      - cpd.CpdMixin              (Ibmcpd, WS, WmlBase, AnalyticsEngine)
 
     Intended to be used as a context manager::
 
@@ -227,6 +238,7 @@ class FakeKubernetesServer(operators.OperatorsMixin, workloads.WorkloadsMixin, r
         self._init_workloads()
         self._init_rbac()
         self._init_aiservice()
+        self._init_cpd()
         self._deleted: dict[str, list[tuple]] = {}
         self._request_log: list[str] = []
 

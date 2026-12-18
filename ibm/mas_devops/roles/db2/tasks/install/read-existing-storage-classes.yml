@@ -1,0 +1,134 @@
+---
+# Read storage classes back from an existing Db2uCluster / Db2uInstance CR so that
+# update/upgrade of an existing Db2 instance does not require the storage class
+# parameters to be re-provided by the caller (e.g. the mas update pipeline).
+#
+# Resolution precedence (steps 2-3 are completed by determine-storage-classes.yml):
+#   1. Explicit db2_*_storage_class variables
+#   2. Existing Db2uInstance / Db2uCluster CR in db2_namespace (this file)
+#   3. Cluster-default auto-detection
+#   4. Assert
+
+# 1. Lookup existing Db2 CRs (by instance name)
+# -----------------------------------------------------------------------------
+- name: "read-existing-storage-classes : Lookup existing Db2uInstance CR {{ db2_instance_name }} in {{ db2_namespace }}"
+  kubernetes.core.k8s_info:
+    api_version: db2u.databases.ibm.com/v1
+    kind: Db2uInstance
+    name: "{{ db2_instance_name | lower }}"
+    namespace: "{{ db2_namespace }}"
+  register: existing_db2_instance_lookup
+  failed_when: false
+
+- name: "read-existing-storage-classes : Lookup existing Db2uCluster CR {{ db2_instance_name }} in {{ db2_namespace }}"
+  kubernetes.core.k8s_info:
+    api_version: db2u.databases.ibm.com/v1
+    kind: Db2uCluster
+    name: "{{ db2_instance_name | lower }}"
+    namespace: "{{ db2_namespace }}"
+  register: existing_db2_cluster_lookup
+  failed_when: false
+
+# 2. Select the CR to read from (prefer Db2uInstance)
+# -----------------------------------------------------------------------------
+- name: "read-existing-storage-classes : Select existing Db2uInstance CR"
+  when:
+    - existing_db2_instance_lookup.resources is defined
+    - existing_db2_instance_lookup.resources | length > 0
+  set_fact:
+    existing_db2_cr: "{{ existing_db2_instance_lookup.resources[0] }}"
+
+- name: "read-existing-storage-classes : Select existing Db2uCluster CR"
+  when:
+    - existing_db2_cr is not defined
+    - existing_db2_cluster_lookup.resources is defined
+    - existing_db2_cluster_lookup.resources | length > 0
+  set_fact:
+    existing_db2_cr: "{{ existing_db2_cluster_lookup.resources[0] }}"
+
+# 3. Read the storage classes from the selected CR
+# -----------------------------------------------------------------------------
+- name: "read-existing-storage-classes : Set meta storage class from existing Db2 CR"
+  vars:
+    _existing_sc: "{{ existing_db2_cr.spec.storage | selectattr('name', 'equalto', 'meta') | map(attribute='spec') | map(attribute='storageClassName') | first | default('', true) }}"
+  when:
+    - existing_db2_cr is defined
+    - db2_meta_storage_class is not defined or db2_meta_storage_class == ""
+    - _existing_sc != ""
+  set_fact:
+    db2_meta_storage_class: "{{ _existing_sc }}"
+
+- name: "read-existing-storage-classes : Set backup storage class from existing Db2 CR"
+  vars:
+    _existing_sc: "{{ existing_db2_cr.spec.storage | selectattr('name', 'equalto', 'backup') | map(attribute='spec') | map(attribute='storageClassName') | first | default('', true) }}"
+  when:
+    - existing_db2_cr is defined
+    - db2_backup_storage_class is not defined or db2_backup_storage_class == "" or db2_backup_storage_class == "None"
+    - _existing_sc != ""
+  set_fact:
+    db2_backup_storage_class: "{{ _existing_sc }}"
+
+- name: "read-existing-storage-classes : Set data storage class from existing Db2 CR"
+  vars:
+    _existing_sc: "{{ existing_db2_cr.spec.storage | selectattr('name', 'equalto', 'data') | map(attribute='spec') | map(attribute='storageClassName') | first | default('', true) }}"
+  when:
+    - existing_db2_cr is defined
+    - db2_data_storage_class is not defined or db2_data_storage_class == ""
+    - _existing_sc != ""
+  set_fact:
+    db2_data_storage_class: "{{ _existing_sc }}"
+
+- name: "read-existing-storage-classes : Set logs storage class from existing Db2 CR"
+  vars:
+    _existing_sc: "{{ existing_db2_cr.spec.storage | selectattr('name', 'equalto', 'activelogs') | map(attribute='spec') | map(attribute='storageClassName') | first | default('', true) }}"
+  when:
+    - existing_db2_cr is defined
+    - db2_logs_storage_class is not defined or db2_logs_storage_class == "" or db2_logs_storage_class == "None"
+    - _existing_sc != ""
+  set_fact:
+    db2_logs_storage_class: "{{ _existing_sc }}"
+
+- name: "read-existing-storage-classes : Set temp storage class from existing Db2 CR"
+  vars:
+    _existing_sc: "{{ existing_db2_cr.spec.storage | selectattr('name', 'equalto', 'tempts') | map(attribute='spec') | map(attribute='storageClassName') | first | default('', true) }}"
+  when:
+    - existing_db2_cr is defined
+    - db2_temp_storage_class is not defined or db2_temp_storage_class == "" or db2_temp_storage_class == "None"
+    - _existing_sc != ""
+  set_fact:
+    db2_temp_storage_class: "{{ _existing_sc }}"
+
+- name: "read-existing-storage-classes : Set audit logs storage class from existing Db2 CR"
+  vars:
+    _existing_sc: "{{ existing_db2_cr.spec.storage | selectattr('name', 'equalto', 'auditlogs') | map(attribute='spec') | map(attribute='storageClassName') | first | default('', true) }}"
+  when:
+    - existing_db2_cr is defined
+    - db2_audit_logs_storage_class is not defined or db2_audit_logs_storage_class == "" or db2_audit_logs_storage_class == "None"
+    - _existing_sc != ""
+  set_fact:
+    db2_audit_logs_storage_class: "{{ _existing_sc }}"
+
+- name: "read-existing-storage-classes : Set archive logs storage class from existing Db2 CR"
+  vars:
+    _existing_sc: "{{ existing_db2_cr.spec.storage | selectattr('name', 'equalto', 'archivelogs') | map(attribute='spec') | map(attribute='storageClassName') | first | default('', true) }}"
+  when:
+    - existing_db2_cr is defined
+    - db2_archivelogs_storage_class is not defined or db2_archivelogs_storage_class == "" or db2_archivelogs_storage_class == "None"
+    - _existing_sc != ""
+  set_fact:
+    db2_archivelogs_storage_class: "{{ _existing_sc }}"
+
+# 4. Debug what was read
+# -----------------------------------------------------------------------------
+- name: "read-existing-storage-classes : Debug storage classes read from existing Db2 CR"
+  when: existing_db2_cr is defined
+  debug:
+    msg:
+      - "Existing Db2 CR ........................ {{ existing_db2_cr.metadata.name | default('<none>', true) }} ({{ existing_db2_cr.kind | default('<unknown>', true) }})"
+      - "Meta storage class ....................... {{ db2_meta_storage_class | default('<not set>', true) }}"
+      - "Backup storage class ..................... {{ db2_backup_storage_class | default('<not set>', true) }}"
+      - "Data storage class ....................... {{ db2_data_storage_class | default('<not set>', true) }}"
+      - "Logs storage class ....................... {{ db2_logs_storage_class | default('<not set>', true) }}"
+      - "Temp storage class ....................... {{ db2_temp_storage_class | default('<not set>', true) }}"
+      - "Audit logs storage class ................. {{ db2_audit_logs_storage_class | default('<not set>', true) }}"
+      - "Archive logs storage class ............... {{ db2_archivelogs_storage_class | default('<not set>', true) }}"
