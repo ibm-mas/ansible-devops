@@ -70,10 +70,14 @@ mirror:
         # Optional Packages - Kafka
         # ---------------------------------------------------------------------
         #  Required by ibm.mas_devops.kafka role
+        #  Staged upgrade path: 0.45 -> 0.46.0 -> 0.49.1 -> 1.x (see kafka_strimzi_upgrade_stages)
         - name: strimzi-kafka-operator
-          defaultChannel: strimzi-0.45.x # Catalog default is now strimzi-1.x, which is filtered out
+          defaultChannel: strimzi-1.3.x
           channels:
             - name: strimzi-0.45.x
+            - name: strimzi-0.46.x
+            - name: strimzi-0.49.x
+            - name: strimzi-1.3.x
             - name: stable
 
     # redhat-operators
@@ -200,4 +204,10 @@ mirror:
           channels:
             - name: stable-{{ ocp_release }}
 
+  # strimzi-cluster-operator.v0.49.1 has the buildah and kaniko-executor digests swapped relative to v0.49.0, so
+  # these two digests do not exist on quay.io and cause the whole 0.49.1 bundle to be skipped.  They are only
+  # used by Kafka Connect builds.
+  blockedImages:
+    - name: quay.io/strimzi/buildah@sha256:a5088c14d7b8bf1d336669cba047b971bf3ece8969647dae2c1e3a07a7be0c5e
+    - name: quay.io/strimzi/kaniko-executor@sha256:ba89470b45a49e5e09aaab91a5c3c03ecb14f9013d598bc14b3d756eb9a145b4
 {% endif %}
