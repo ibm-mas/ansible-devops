@@ -1,0 +1,184 @@
+---
+# Upgrade operator back to original channel after successful migration
+# This completes the three-phase process:
+# 1. Rollback to 2.x (completed)
+# 2. Migrate to KRaft (completed)
+# 3. Upgrade back to original channel (this file)
+
+- name: "Post-Migration Upgrade: Display upgrade plan"
+  debug:
+    msg:
+      - "=========================================="
+      - "UPGRADING OPERATOR AFTER MIGRATION"
+      - "=========================================="
+      - ""
+      - "Migration completed successfully!"
+      - "Cluster is now in KRaft mode."
+      - ""
+      - "Upgrading operator back to original channel:"
+      - "  From: {{ rollback_channel }} ({{ rollback_operator_version }})"
+      - "  To: {{ original_operator_channel }}"
+      - ""
+      - "This will install the latest KRaft-compatible operator."
+      - "=========================================="
+
+# The kafkausers CRD of the newer operator requires ACL "operations", so rewrite any KafkaUser that still uses
+# "operation" while the 2.x operator is running, otherwise OLM rejects the install plan
+- name: "Post-Migration Upgrade: Rewrite the KafkaUser ACLs to the operations field"
+  include_tasks: tasks/provider/redhat/convert-kafkauser-acls.yml
+
+- name: "Post-Migration Upgrade: Change subscription back to original channel"
+  kubernetes.core.k8s:
+    api_version: operators.coreos.com/v1alpha1
+    kind: Subscription
+    name: "{{ kafka_operator_name }}"
+    namespace: "{{ kafka_namespace }}"
+    definition:
+      spec:
+        channel: "{{ original_operator_channel }}"
+    state: patched
+
+- name: "Post-Migration Upgrade: Delete 2.x CSV to trigger upgrade"
+  kubernetes.core.k8s:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    name: "{{ rollback_operator_csv }}"
+    namespace: "{{ kafka_namespace }}"
+    state: absent
+
+- name: "Post-Migration Upgrade: Wait for 2.x CSV to be deleted (up to 5 minutes)"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    name: "{{ rollback_operator_csv }}"
+    namespace: "{{ kafka_namespace }}"
+  register: old_csv_check
+  until: old_csv_check.resources | length == 0
+  retries: 30
+  delay: 10
+  failed_when: false
+
+# Under Manual approval this announces the pending install plan(s), waits for
+# them to be approved out-of-band, and returns once the subscription has reached
+# the head of the channel.
+- name: "Post-Migration Upgrade: Wait for install plan approval"
+  ibm.mas_devops.wait_for_subscription_approval:
+    namespace: "{{ kafka_namespace }}"
+    package_name: "{{ kafka_operator_name }}"
+
+- name: "Post-Migration Upgrade: Wait for new operator to install (up to 10 minutes)"
+  kubernetes.core.k8s_info:
+    api_version: operators.coreos.com/v1alpha1
+    kind: ClusterServiceVersion
+    namespace: "{{ kafka_namespace }}"
+  register: upgraded_csv_check
+  until:
+    - upgraded_csv_check.resources | length > 0
+    - upgraded_csv_check.resources | selectattr('spec.displayName', 'search', 'Streams for Apache Kafka') | list | length > 0
+    - (upgraded_csv_check.resources | selectattr('spec.displayName', 'search', 'Streams for Apache Kafka') | map(attribute='status.phase') | first) == 'Succeeded'
+  retries: 60
+  delay: 10
+
+- name: "Post-Migration Upgrade: Get upgraded operator version"
+  set_fact:
+    upgraded_operator_csv: "{{ upgraded_csv_check.resources | selectattr('spec.displayName', 'search', 'Streams for Apache Kafka') | map(attribute='metadata.name') | first }}"
+    upgraded_operator_version: "{{ upgraded_csv_check.resources | selectattr('spec.displayName', 'search', 'Streams for Apache Kafka') | map(attribute='spec.version') | first }}"
+
+- name: "Post-Migration Upgrade: Wait for operator pod to be ready (up to 5 minutes)"
+  kubernetes.core.k8s_info:
+    kind: Pod
+    namespace: "{{ kafka_namespace }}"
+    label_selectors:
+      - "strimzi.io/kind=cluster-operator"
+  register: new_operator_pod_check
+  until:
+    - new_operator_pod_check.resources | length > 0
+    - new_operator_pod_check.resources[0].status.phase == 'Running'
+    - new_operator_pod_check.resources[0].status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first == 'True'
+  retries: 30
+  delay: 10
+
+# The operator has just been replaced, so the served API version may have changed
+- include_tasks: tasks/provider/redhat/detect-kafka-api-version.yml
+
+- name: "Post-Migration Upgrade: Get current Kafka cluster state"
+  kubernetes.core.k8s_info:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    namespace: "{{ kafka_namespace }}"
+    name: "{{ kafka_cluster_name }}"
+  register: kafka_current_state
+
+- name: "Post-Migration Upgrade: Extract cluster details"
+  set_fact:
+    current_kafka_version: "{{ kafka_current_state.resources[0].spec.kafka.version }}"
+    current_metadata_state: "{{ kafka_current_state.resources[0].status.kafkaMetadataState | default('Unknown') }}"
+
+- name: "Post-Migration Upgrade: Check if Kafka version needs update"
+  debug:
+    msg:
+      - "Current Kafka version: {{ current_kafka_version }}"
+      - "Target Kafka version: {{ kafka_version }}"
+      - "Version update needed: {{ current_kafka_version != kafka_version }}"
+
+# Kafka 4.2 reads its logging configuration as log4j 2. A cluster created before this role used that format
+# still has the log4j 1 ConfigMap, and its pods crash-loop on 4.2.0 ("No type attribute provided for component log4j").
+- name: "Post-Migration Upgrade: Make sure the Kafka logging configmap is in log4j 2 format"
+  kubernetes.core.k8s:
+    apply: yes
+    template: "templates/redhat/logging-configmap.yml.j2"
+  when: kafka_version is version('4.2.0', '>=')
+
+# Only spec.kafka.version is set, the metadata version is left to the operator
+- name: "Post-Migration Upgrade: Update Kafka version if needed"
+  kubernetes.core.k8s:
+    api_version: "kafka.strimzi.io/{{ kafka_api_version }}"
+    kind: Kafka
+    name: "{{ kafka_cluster_name }}"
+    namespace: "{{ kafka_namespace }}"
+    definition:
+      spec:
+        kafka:
+          version: "{{ kafka_version }}"
+    state: patched
+  when: current_kafka_version != kafka_version
+
+- include_tasks: tasks/provider/redhat/wait-kafka-ready.yml
+  vars:
+    wait_kafka_version: "{{ kafka_version }}"
+
+- name: "Post-Migration Upgrade: Get final state"
+  set_fact:
+    final_metadata_state: "{{ _kafka_wait.resources[0].status.kafkaMetadataState }}"
+    final_kafka_version: "{{ _kafka_wait.resources[0].spec.kafka.version }}"
+
+- name: "Post-Migration Upgrade: Upgrade complete"
+  debug:
+    msg:
+      - "=========================================="
+      - "OPERATOR UPGRADE SUCCESSFUL"
+      - "=========================================="
+      - ""
+      - "Complete upgrade path:"
+      - "  1. Rolled back: {{ current_operator_version }} → {{ rollback_operator_version }}"
+      - "  2. Migrated: ZooKeeper → KRaft"
+      - "  3. Upgraded: {{ rollback_operator_version }} → {{ upgraded_operator_version }}"
+      - "  4. Updated Kafka: {{ current_kafka_version }} → {{ final_kafka_version }}"
+      - ""
+      - "Current State:"
+      - "  - Operator: {{ upgraded_operator_csv }} ({{ upgraded_operator_version }})"
+      - "  - Channel: {{ original_operator_channel }}"
+      - "  - Kafka Version: {{ final_kafka_version }}"
+      - "  - Cluster Mode: {{ final_metadata_state }}"
+      - "  - Cluster Status: Ready"
+      - ""
+      - "The cluster is now running on a KRaft-only operator"
+      - "with a compatible Kafka version."
+      - "=========================================="
+
+- name: "Post-Migration Upgrade: Fail if cluster not in KRaft mode"
+  fail:
+    msg: "ERROR: Cluster is not in KRaft mode after upgrade. Current state: {{ final_metadata_state }}"
+  when: final_metadata_state != "KRaft"
+
+# Made with Bob
