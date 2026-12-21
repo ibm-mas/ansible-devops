@@ -1,137 +1,65 @@
 ---
-# Apply the full CIS managed WAF configuration (CIS Managed Ruleset + CIS OWASP Core Ruleset)
-# to the zone in a single PUT of the http_request_firewall_managed entrypoint.
+# CIS managed rulesets: "CIS Managed Ruleset" + "CIS OWASP Core Ruleset".
 #
-# The payload is rendered from cis_waf_managed_ruleset_template (default:
-# templates/cis/managed_waf_ruleset.json.j2) and sets:
-#   - OWASP paranoia level   (cis_waf_paranoia_level, default PL1)
-#   - OWASP score threshold  (cis_waf_score_threshold, default 60)
-#   - cis_waf_owasp_anomaly_rule_id explicitly ENABLED
-#   - rules listed in vars/managed_ruleset_rules_to_disable.yml disabled
-#
-# A PUT replaces the whole entrypoint, so the current entrypoint is read first and passed to the
-# template, which keeps its other rules (e.g. "skip" bypass rules) and the existing rule overrides.
-# This replaces the previous "deploy --reset-all" + one override call per rule, which could clear
-# or overwrite earlier overrides.
+# The role works out the ruleset ids, then cis_waf_apply_phase.yml applies the JSON rendered by
+# templates/cis/managed_waf_ruleset.json.j2 in one PUT. What goes into that JSON:
+#   - OWASP paranoia level, anomaly score threshold and anomaly rule   -> defaults/main.yaml (cis_waf_*)
+#   - managed / OWASP rules to disable                                 -> vars/managed_ruleset_rules_to_disable.yml
 
-- name: "cis: list of managed ruleset rules to disable"
+- name: "cis waf managed : rules to disable"
   ansible.builtin.include_vars: vars/managed_ruleset_rules_to_disable.yml
 
-- name: "cis: get IAM token for CIS API"
-  ansible.builtin.shell: |
-    ibmcloud iam oauth-tokens --output json | jq -r '.iam_token'
-  register: _cis_waf_token_result
-  no_log: true
-
-- name: "cis: get managed ruleset ids"
+- name: "cis waf managed : ruleset ids by name"
   ansible.builtin.shell: |
     ibmcloud cis managed-waf rulesets {{ _cis_domain_id }} \
     -i "{{ cis_service_name }}" --output json | jq -c '[.[] | {key: .name, value: .id}] | from_entries'
-  register: _cis_waf_ruleset_ids_result
+  register: _cis_waf_ruleset_ids
+  changed_when: false
 
-- name: "cis: set managed ruleset id facts"
-  ansible.builtin.set_fact:
-    _cis_waf_managed_ruleset_id: "{{ (_cis_waf_ruleset_ids_result.stdout | from_json).get('CIS Managed Ruleset', '') }}"
-    _cis_waf_owasp_ruleset_id: "{{ (_cis_waf_ruleset_ids_result.stdout | from_json).get('CIS OWASP Core Ruleset', '') }}"
-
-- name: "cis: validate managed ruleset ids were found"
-  ansible.builtin.assert:
-    that:
-      - _cis_waf_managed_ruleset_id | trim | length > 0
-      - _cis_waf_owasp_ruleset_id | trim | length > 0
-    fail_msg: "'CIS Managed Ruleset' / 'CIS OWASP Core Ruleset' not found in CIS instance. Found: {{ _cis_waf_ruleset_ids_result.stdout }}"
-
-- name: "cis: get rule ids in CIS Managed Ruleset"
+- name: "cis waf managed : rule ids in each ruleset"
   ansible.builtin.shell: |
-    ibmcloud cis managed-waf ruleset {{ _cis_domain_id }} {{ _cis_waf_managed_ruleset_id }} \
+    ibmcloud cis managed-waf ruleset {{ _cis_domain_id }} {{ (_cis_waf_ruleset_ids.stdout | from_json).get(item, '') }} \
     -i "{{ cis_service_name }}" --output json | jq -c '[(.rules // [])[].id]'
-  register: _cis_waf_managed_rules_result
+  loop: ["CIS Managed Ruleset", "CIS OWASP Core Ruleset"]
+  register: _cis_waf_rule_ids
+  changed_when: false
+  when: (_cis_waf_ruleset_ids.stdout | from_json).get(item, '') | length > 0
 
-- name: "cis: get rule ids in CIS OWASP Core Ruleset"
-  ansible.builtin.shell: |
-    ibmcloud cis managed-waf ruleset {{ _cis_domain_id }} {{ _cis_waf_owasp_ruleset_id }} \
-    -i "{{ cis_service_name }}" --output json | jq -c '[(.rules // [])[].id]'
-  register: _cis_waf_owasp_rules_result
-
-- name: "cis: set ruleset rule id facts"
+- name: "cis waf managed : facts for the template"
   ansible.builtin.set_fact:
-    _cis_waf_managed_rule_ids: "{{ _cis_waf_managed_rules_result.stdout | from_json }}"
-    _cis_waf_owasp_rule_ids: "{{ _cis_waf_owasp_rules_result.stdout | from_json }}"
+    waf_managed_ruleset_id: "{{ (_cis_waf_ruleset_ids.stdout | from_json).get('CIS Managed Ruleset', '') }}"
+    waf_owasp_ruleset_id: "{{ (_cis_waf_ruleset_ids.stdout | from_json).get('CIS OWASP Core Ruleset', '') }}"
+    waf_managed_rule_ids: "{{ _cis_waf_rule_ids.results[0].stdout | default('[]') | from_json }}"
+    waf_owasp_rule_ids: "{{ _cis_waf_rule_ids.results[1].stdout | default('[]') | from_json }}"
 
-- name: "cis: validate OWASP anomaly rule {{ cis_waf_owasp_anomaly_rule_id }} exists"
-  ansible.builtin.assert:
-    that: cis_waf_owasp_anomaly_rule_id in _cis_waf_owasp_rule_ids
-    fail_msg: "Rule {{ cis_waf_owasp_anomaly_rule_id }} not found in CIS OWASP Core Ruleset {{ _cis_waf_owasp_ruleset_id }}"
-
-- name: "cis: validate paranoia level"
-  ansible.builtin.assert:
-    that: cis_waf_paranoia_level in ['PL1', 'PL2', 'PL3', 'PL4']
-    fail_msg: "cis_waf_paranoia_level must be one of PL1, PL2, PL3, PL4 (got '{{ cis_waf_paranoia_level }}')"
-
-- name: "cis: get current http_request_firewall_managed entrypoint rules"
-  ansible.builtin.uri:
-    url: "https://api.cis.cloud.ibm.com/v1/{{ cis_crn }}/zones/{{ _cis_domain_id }}/rulesets/phases/http_request_firewall_managed/entrypoint"
-    method: GET
-    headers:
-      X-Auth-User-Token: "{{ _cis_waf_token_result.stdout }}"
-    status_code: [200, 404]
-  register: _cis_waf_existing_entrypoint_result
-  no_log: true
-
-- name: "cis: set existing managed entrypoint rules (empty when entrypoint does not exist yet)"
-  ansible.builtin.set_fact:
-    _cis_waf_existing_managed_rules: >-
-      {{ (_cis_waf_existing_entrypoint_result.json.result.rules | default([]))
-         if (_cis_waf_existing_entrypoint_result.status == 200 and (_cis_waf_existing_entrypoint_result.json.success | default(false)))
-         else [] }}
-
-- name: "cis: render managed WAF ruleset payload"
-  ansible.builtin.set_fact:
-    _cis_waf_managed_payload: "{{ lookup('ansible.builtin.template', cis_waf_managed_ruleset_template) | from_json }}"
-
-- name: "cis: managed WAF ruleset payload"
-  ansible.builtin.debug:
-    msg: "{{ _cis_waf_managed_payload }}"
-
-- name: "cis: apply managed WAF ruleset (PL={{ cis_waf_paranoia_level }}, threshold={{ cis_waf_score_threshold }})"
-  ansible.builtin.uri:
-    url: "https://api.cis.cloud.ibm.com/v1/{{ cis_crn }}/zones/{{ _cis_domain_id }}/rulesets/phases/http_request_firewall_managed/entrypoint"
-    method: PUT
-    headers:
-      X-Auth-User-Token: "{{ _cis_waf_token_result.stdout }}"
-    body_format: json
-    body: "{{ _cis_waf_managed_payload }}"
-    status_code: [200, 201, 400, 403, 404, 409, 422, 429, 500]
-  register: _cis_waf_managed_put_result
-  retries: 5
-  delay: 30
-  until: _cis_waf_managed_put_result.status in [200, 201]
-  failed_when: false
-  no_log: true
-
-- name: "cis: validate managed WAF ruleset was applied"
+- name: "cis waf managed : check the inputs"
   ansible.builtin.assert:
     that:
-      - _cis_waf_managed_put_result.status in [200, 201]
-      - _cis_waf_managed_put_result.json.success | default(false)
+      - waf_managed_ruleset_id | length > 0
+      - waf_owasp_ruleset_id | length > 0
+      - cis_waf_owasp_anomaly_rule_id in waf_owasp_rule_ids
+      - cis_waf_paranoia_level in ['PL1', 'PL2', 'PL3', 'PL4']
     fail_msg: >-
-      Failed to apply managed WAF ruleset: HTTP {{ _cis_waf_managed_put_result.status }}
-      {{ _cis_waf_managed_put_result.json.errors | default([]) | to_json | replace("'", '') }}
+      Cannot configure the managed rulesets. Rulesets found: {{ _cis_waf_ruleset_ids.stdout }};
+      anomaly rule {{ cis_waf_owasp_anomaly_rule_id }} must exist in the OWASP ruleset;
+      cis_waf_paranoia_level must be PL1-PL4 (got {{ cis_waf_paranoia_level }}).
+    quiet: true
 
-- name: "cis: extract applied OWASP overrides for rule {{ cis_waf_owasp_anomaly_rule_id }}"
-  ansible.builtin.set_fact:
-    _cis_waf_applied_anomaly_rule: >-
-      {{ _cis_waf_managed_put_result.json.result.rules | default([])
-         | selectattr('action_parameters.id', 'equalto', _cis_waf_owasp_ruleset_id)
-         | map(attribute='action_parameters.overrides.rules') | flatten
-         | selectattr('id', 'equalto', cis_waf_owasp_anomaly_rule_id) | list | first | default({}) }}
+- name: "cis waf managed : apply"
+  ansible.builtin.include_tasks: tasks/providers/cis/cis_waf_apply_phase.yml
+  vars:
+    waf_phase: http_request_firewall_managed
+    waf_template: "{{ cis_waf_managed_ruleset_template }}"
 
-- name: "cis: verify OWASP anomaly rule is enabled with the requested threshold"
+- name: "cis waf managed : check the anomaly rule is enabled with the threshold"
+  vars:
+    _anomaly_rule: >-
+      {{ waf_applied_rules
+         | map(attribute='action_parameters.overrides.rules', default=[]) | flatten
+         | selectattr('id', 'equalto', cis_waf_owasp_anomaly_rule_id) | first | default({}) }}
   ansible.builtin.assert:
     that:
-      - _cis_waf_applied_anomaly_rule.enabled | default(false)
-      - _cis_waf_applied_anomaly_rule.score_threshold | default(0) | int == cis_waf_score_threshold | int
-    fail_msg: >-
-      Rule {{ cis_waf_owasp_anomaly_rule_id }} not in expected state after apply
-      (expected enabled=true, score_threshold={{ cis_waf_score_threshold }}): {{ _cis_waf_applied_anomaly_rule }}
-    success_msg: "OWASP {{ cis_waf_paranoia_level }}: rule {{ cis_waf_owasp_anomaly_rule_id }} enabled, score_threshold={{ cis_waf_score_threshold }}"
+      - _anomaly_rule.enabled | default(false)
+      - _anomaly_rule.score_threshold | default(0) | int == cis_waf_score_threshold | int
+    fail_msg: "Rule {{ cis_waf_owasp_anomaly_rule_id }} is not enabled with score_threshold {{ cis_waf_score_threshold }}: {{ _anomaly_rule }}"
+    success_msg: "OWASP {{ cis_waf_paranoia_level }}: rule {{ cis_waf_owasp_anomaly_rule_id }} enabled, score_threshold {{ cis_waf_score_threshold }}"

@@ -408,21 +408,28 @@ The OWASP anomaly-score rule that carries the threshold. It is explicitly **enab
 - Default: `6179ae15870a4bb7b2d480d4843b323c`
 
 #### cis_waf_managed_ruleset_template
-Template rendered to the complete `http_request_firewall_managed` entrypoint payload, which is applied with a single PUT (instead of one CLI call per rule). The default template is `templates/cis/managed_waf_ruleset.json.j2`; point this at another template (or an exported "exemplar" JSON) to change the whole WAF configuration. The template receives `_cis_waf_existing_managed_rules`, `_cis_waf_managed_ruleset_id`, `_cis_waf_owasp_ruleset_id`, `_cis_waf_managed_rule_ids`, `_cis_waf_owasp_rule_ids`, `managed_ruleset_rules_to_disable`, `cis_waf_paranoia_level`, `cis_waf_score_threshold` and `cis_waf_owasp_anomaly_rule_id`.
+Template that renders the complete `http_request_firewall_managed` JSON, applied with a single PUT. The default is `templates/cis/managed_waf_ruleset.json.j2`; point this at another template, or at an exported JSON file, to apply a different configuration. The JSON is printed in the run log before it is applied.
 
-Because a PUT replaces the whole entrypoint, the default template starts from the **current** entrypoint: rules other than the two `execute` rules (for example the `skip` bypass rules) are kept ahead of them, and the existing per-rule overrides of the two rulesets are kept (actions such as `log` are preserved). It then disables the rules in `vars/managed_ruleset_rules_to_disable.yml`, enables the anomaly rule with the threshold, and disables the paranoia levels above `cis_waf_paranoia_level`. Overrides not listed in that file are not removed.
+The default template sets the OWASP paranoia level, the anomaly threshold and the anomaly rule (variables above), and disables the rules in `vars/managed_ruleset_rules_to_disable.yml`. Other rules already in the entrypoint (for example `skip` bypass rules) are kept ahead of the two ruleset rules. Overrides made by hand on the CIS Managed / OWASP rulesets are **replaced** by the configured values.
 
 - **Optional**
 - Environment Variable: `CIS_WAF_MANAGED_RULESET_TEMPLATE`
 - Default: `cis/managed_waf_ruleset.json.j2`
 
+#### Custom WAF rules (`vars/custom_waf_rules.yml`)
+Custom WAF rules are declared as data in `vars/custom_waf_rules.yml`. **To add a rule, append an entry** with `description`, `action`, `expression` and optionally `enabled`; no task or template changes are needed. Currently declared: Tor block (`(ip.src.continent eq "T1")`), `mas-block-valuemetric-endpoints` (scoped to `mas_domain`) and the tab-obfuscated path traversal block on `auth.` subdomains.
+
+- Declared rules are placed **first**, in the declared order. Every other custom rule in the zone (such as the IP allowlist) is kept after them.
+- An existing rule with the same description or the same expression is replaced by the declared one and keeps its id, so rules created in the console are taken over and not duplicated.
+- Removing an entry does not delete the rule from CIS.
+- `cis_waf` must be true.
+
 #### cis_block_tor
-Blocks Tor traffic. Turns Onion Routing off and ensures a custom WAF rule `(ip.src.continent eq "T1")` with action `block` is the **first** rule of the `http_request_firewall_custom` entrypoint. Existing custom rules (such as the IP allowlist) are preserved after it. An existing `block` rule with the same expression (for example one created in the console) is reused with its id and description, so no duplicate is created. Requires `cis_waf` to be true.
+Turns Onion Routing off (CIS: Reliability > Routing) and keeps the Tor rule in `vars/custom_waf_rules.yml` enabled. When `false`, the Tor rule is written as disabled and Onion Routing is not touched.
 
 - **Optional**
 - Environment Variable: `CIS_BLOCK_TOR`
 - Default: `true`
-- Rule description used when a new rule is created: `cis_block_tor_rule_desc` / `CIS_BLOCK_TOR_RULE_DESC` (default `mas-block-tor-traffic`)
 
 #### cis_proxy
 

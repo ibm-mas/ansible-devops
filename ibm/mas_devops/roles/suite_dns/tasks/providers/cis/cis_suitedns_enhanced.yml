@@ -197,12 +197,11 @@
         instance_id: "{{ aiservice_instance_id }}"
         domain: "{{ aiservice_domain }}"
 
-    # Runs after the allowlist so the Tor block rule is always the first custom WAF rule
-    - name: "cis : block Tor traffic"
-      when:
-        - cis_waf | bool
-        - cis_block_tor | bool
-      ansible.builtin.include_tasks: tasks/providers/cis/cis_block_tor.yml
+    # Custom WAF rules declared in vars/custom_waf_rules.yml (Tor block, valuemetric endpoints, ...).
+    # Runs after the allowlist so the declared rules are always ahead of the allowlist rule.
+    - name: "cis : configure custom WAF rules"
+      when: cis_waf | bool
+      ansible.builtin.include_tasks: tasks/providers/cis/cis_custom_waf_rules.yml
 
     # Raised whether or not status reporting is active, so a failed CIS call always fails the job.
     - name: "cis : raise captured soft failure"

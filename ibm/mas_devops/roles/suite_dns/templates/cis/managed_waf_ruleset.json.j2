@@ -1,126 +1,61 @@
 {#-
-  Full payload for the CIS "http_request_firewall_managed" zone entrypoint ruleset.
-  Applied in a single PUT by tasks/providers/cis/cis_waf_managed_ruleset.yml.
+  Body for PUT .../rulesets/phases/http_request_firewall_managed/entrypoint
 
-  A PUT replaces the whole entrypoint, so this template starts from what is already there:
-    - Rules that are not the CIS Managed / CIS OWASP "execute" rules (e.g. the "skip" bypass rules
-      migrated from Firewall Rules, or other executed rulesets) are carried over unchanged and placed
-      BEFORE the two execute rules so that skips keep working.
-    - The existing overrides of the two execute rules are kept (including the action chosen for each
-      rule and any ruleset-level settings); this template only layers its own settings on top:
-        * rules in managed_ruleset_rules_to_disable are disabled
-        * the OWASP anomaly rule is enabled with the configured score threshold
-        * OWASP paranoia levels above cis_waf_paranoia_level are disabled (lower ones are left at default)
+  Everything here comes from configuration, so the JSON printed in the run log is exactly what is applied:
+    cis_waf_paranoia_level, cis_waf_score_threshold, cis_waf_owasp_anomaly_rule_id   defaults/main.yaml
+    managed_ruleset_rules_to_disable                                                 vars/managed_ruleset_rules_to_disable.yml
 
-  Inputs: _cis_waf_existing_managed_rules (rules currently in the entrypoint),
-          _cis_waf_managed_ruleset_id, _cis_waf_owasp_ruleset_id,
-          _cis_waf_managed_rule_ids, _cis_waf_owasp_rule_ids (rule ids present in each ruleset),
-          managed_ruleset_rules_to_disable (vars/managed_ruleset_rules_to_disable.yml),
-          cis_waf_paranoia_level, cis_waf_score_threshold, cis_waf_owasp_anomaly_rule_id
+  Other rules already in the entrypoint (e.g. "skip" bypass rules) are kept, ahead of the two
+  execute rules below. The two execute rules are rebuilt: overrides made by hand on them are replaced.
 
-  To use an exported "exemplar" instead, point cis_waf_managed_ruleset_template at that JSON file.
+  To apply an exported JSON instead, point cis_waf_managed_ruleset_template at that file.
 -#}
-{%- set writable = ['id', 'action', 'action_parameters', 'expression', 'description', 'enabled', 'logging'] -%}
-{%- set paranoia = cis_waf_paranoia_level[2:] | int -%}
+{%- set fields = ['id', 'action', 'action_parameters', 'expression', 'description', 'enabled', 'logging'] -%}
+{%- set both = [waf_managed_ruleset_id, waf_owasp_ruleset_id] -%}
+{%- set disable = managed_ruleset_rules_to_disable | map(attribute='rule_id') | unique | list -%}
 
-{#- Split the current entrypoint into the two execute rules we manage and everything else -#}
-{%- set current = {'managed': {}, 'owasp': {}} -%}
-{%- set kept_rules = [] -%}
-{%- for rule in _cis_waf_existing_managed_rules -%}
-  {%- set ruleset_id = (rule.get('action_parameters') or {}).get('id') -%}
-  {%- if rule.get('action') == 'execute' and ruleset_id == _cis_waf_managed_ruleset_id -%}
-    {%- set _ = current.update({'managed': rule}) -%}
-  {%- elif rule.get('action') == 'execute' and ruleset_id == _cis_waf_owasp_ruleset_id -%}
-    {%- set _ = current.update({'owasp': rule}) -%}
+{#- keep rules that are not our two execute rules, and remember the ids of those two -#}
+{%- set other_rules = [] -%}
+{%- set existing_id = {} -%}
+{%- for rule in waf_existing_rules -%}
+  {%- set ruleset = (rule.get('action_parameters') or {}).get('id') -%}
+  {%- if rule.get('action') == 'execute' and ruleset in both -%}
+    {%- set _ = existing_id.update({ruleset: rule.id}) -%}
   {%- else -%}
-    {%- set kept = {} -%}
-    {%- for key in writable if key in rule -%}
-      {%- set _ = kept.update({key: rule[key]}) -%}
-    {%- endfor -%}
-    {%- set _ = kept_rules.append(kept) -%}
+    {%- set _ = other_rules.append(rule | dict2items | selectattr('key', 'in', fields) | list | items2dict) -%}
   {%- endif -%}
 {%- endfor -%}
 
-{#- CIS Managed Ruleset: keep existing overrides, then disable the listed rules -#}
-{%- set managed_base = (current['managed'].get('action_parameters') or {}).get('overrides') or {} -%}
-{%- set managed_rule_map = {} -%}
-{%- for override in managed_base.get('rules') or [] -%}
-  {%- set _ = managed_rule_map.update({override['id']: override}) -%}
-{%- endfor -%}
-{%- for rule_id in managed_ruleset_rules_to_disable | map(attribute='rule_id') | unique if rule_id in _cis_waf_managed_rule_ids -%}
-  {%- set override = {'action': 'block'} -%}
-  {%- set _ = override.update(managed_rule_map.get(rule_id, {})) -%}
-  {%- set _ = override.update({'id': rule_id, 'enabled': false}) -%}
-  {%- set _ = managed_rule_map.update({rule_id: override}) -%}
-{%- endfor -%}
-{%- set managed_overrides = {} -%}
-{%- set _ = managed_overrides.update(managed_base) -%}
-{%- if managed_rule_map -%}
-  {%- set _ = managed_overrides.update({'rules': managed_rule_map.values() | list}) -%}
-{%- endif -%}
-{%- set managed_params = {'id': _cis_waf_managed_ruleset_id, 'version': 'latest'} -%}
-{%- if managed_overrides -%}
-  {%- set _ = managed_params.update({'overrides': managed_overrides}) -%}
-{%- endif -%}
-
-{#- CIS OWASP Core Ruleset: keep existing overrides, force the anomaly rule ON with the threshold -#}
-{%- set owasp_base = (current['owasp'].get('action_parameters') or {}).get('overrides') or {} -%}
-{%- set owasp_rule_map = {} -%}
-{%- for override in owasp_base.get('rules') or [] -%}
-  {%- set _ = owasp_rule_map.update({override['id']: override}) -%}
-{%- endfor -%}
-{%- set anomaly = {'action': 'block'} -%}
-{%- set _ = anomaly.update(owasp_rule_map.get(cis_waf_owasp_anomaly_rule_id, {})) -%}
-{%- set _ = anomaly.update({'id': cis_waf_owasp_anomaly_rule_id, 'enabled': true, 'score_threshold': cis_waf_score_threshold | int}) -%}
-{%- set _ = owasp_rule_map.update({cis_waf_owasp_anomaly_rule_id: anomaly}) -%}
-{%- for rule_id in managed_ruleset_rules_to_disable | map(attribute='rule_id') | unique if rule_id in _cis_waf_owasp_rule_ids and rule_id != cis_waf_owasp_anomaly_rule_id -%}
-  {%- set override = {'action': 'block'} -%}
-  {%- set _ = override.update(owasp_rule_map.get(rule_id, {})) -%}
-  {%- set _ = override.update({'id': rule_id, 'enabled': false}) -%}
-  {%- set _ = owasp_rule_map.update({rule_id: override}) -%}
+{#- CIS Managed Ruleset: disable the listed rules -#}
+{%- set managed_overrides = [] -%}
+{%- for id in disable if id in waf_managed_rule_ids -%}
+  {%- set _ = managed_overrides.append({'id': id, 'action': 'block', 'enabled': false}) -%}
 {%- endfor -%}
 
-{#- Paranoia levels: keep non-paranoia category overrides, rebuild the paranoia ones from the chosen level -#}
-{%- set owasp_categories = [] -%}
-{%- for category in owasp_base.get('categories') or [] if not (category.get('category') or '').startswith('paranoia-level-') -%}
-  {%- set _ = owasp_categories.append(category) -%}
+{#- CIS OWASP Core Ruleset: anomaly rule ON with the threshold, listed rules off, paranoia levels above the chosen one off -#}
+{%- set owasp_overrides = [{'id': cis_waf_owasp_anomaly_rule_id, 'action': 'block', 'enabled': true, 'score_threshold': cis_waf_score_threshold | int}] -%}
+{%- for id in disable if id in waf_owasp_rule_ids and id != cis_waf_owasp_anomaly_rule_id -%}
+  {%- set _ = owasp_overrides.append({'id': id, 'action': 'block', 'enabled': false}) -%}
 {%- endfor -%}
-{%- for level in range(paranoia + 1, 5) -%}
-  {%- set _ = owasp_categories.append({'category': 'paranoia-level-' ~ level, 'enabled': false}) -%}
+{%- set paranoia_off = [] -%}
+{%- for level in range(cis_waf_paranoia_level[2:] | int + 1, 5) -%}
+  {%- set _ = paranoia_off.append({'category': 'paranoia-level-' ~ level, 'enabled': false}) -%}
 {%- endfor -%}
-{%- set owasp_overrides = {} -%}
-{%- set _ = owasp_overrides.update(owasp_base) -%}
-{%- set _ = owasp_overrides.update({'rules': owasp_rule_map.values() | list}) -%}
-{%- if owasp_categories -%}
-  {%- set _ = owasp_overrides.update({'categories': owasp_categories}) -%}
-{%- elif 'categories' in owasp_overrides -%}
-  {%- set _ = owasp_overrides.pop('categories') -%}
-{%- endif -%}
 
-{#- The two execute rules, keeping their existing rule ids when they already exist -#}
 {%- set managed_rule = {
   'action': 'execute',
   'description': 'CIS Managed Ruleset',
   'enabled': true,
   'expression': 'true',
-  'action_parameters': managed_params
-} -%}
-{%- if current['managed'].get('id') -%}
-  {%- set _ = managed_rule.update({'id': current['managed']['id']}) -%}
-{%- endif -%}
+  'action_parameters': {'id': waf_managed_ruleset_id, 'version': 'latest', 'overrides': {'rules': managed_overrides}}
+} | combine({'id': existing_id[waf_managed_ruleset_id]} if waf_managed_ruleset_id in existing_id else {}) -%}
+
 {%- set owasp_rule = {
   'action': 'execute',
   'description': 'CIS OWASP Core Ruleset',
   'enabled': true,
   'expression': 'true',
-  'action_parameters': {
-    'id': _cis_waf_owasp_ruleset_id,
-    'version': 'latest',
-    'overrides': owasp_overrides
-  }
-} -%}
-{%- if current['owasp'].get('id') -%}
-  {%- set _ = owasp_rule.update({'id': current['owasp']['id']}) -%}
-{%- endif -%}
+  'action_parameters': {'id': waf_owasp_ruleset_id, 'version': 'latest', 'overrides': {'rules': owasp_overrides, 'categories': paranoia_off}}
+} | combine({'id': existing_id[waf_owasp_ruleset_id]} if waf_owasp_ruleset_id in existing_id else {}) -%}
 
-{{ {'rules': kept_rules + [managed_rule, owasp_rule]} | to_nice_json(indent=2) }}
+{{ {'rules': other_rules + [managed_rule, owasp_rule]} | to_nice_json(indent=2) }}

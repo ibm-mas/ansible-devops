@@ -1,17 +1,33 @@
 {#-
-  Full payload for the CIS "http_request_firewall_custom" zone entrypoint ruleset.
-  The Tor block rule is always first; every other existing rule (e.g. the IP allowlist) is kept, in order.
-  An existing rule is treated as the Tor rule (and replaced by it) when its description or its id matches.
+  Body for PUT .../rulesets/phases/http_request_firewall_custom/entrypoint
 
-  Inputs: _cis_tor_rule, _cis_existing_custom_rules
+  1. the rules declared in vars/custom_waf_rules.yml, in that order
+     (an existing rule with the same description or expression is taken over, keeping its id)
+  2. every other rule already in the zone, in its current order (e.g. the MAS IP allowlist)
 -#}
-{%- set writable = ['id', 'action', 'action_parameters', 'expression', 'description', 'enabled', 'logging'] -%}
-{%- set rules = [_cis_tor_rule] -%}
-{%- for existing in _cis_existing_custom_rules if (existing.description | default('')) != _cis_tor_rule.description and (existing.id | default('')) != (_cis_tor_rule.id | default('-')) -%}
-  {%- set kept = {} -%}
-  {%- for key in writable if key in existing -%}
-    {%- set _ = kept.update({key: existing[key]}) -%}
-  {%- endfor -%}
-  {%- set _ = rules.append(kept) -%}
+{%- set fields = ['id', 'action', 'action_parameters', 'expression', 'description', 'enabled', 'logging'] -%}
+
+{%- set declared = [] -%}
+{%- set taken_ids = [] -%}
+{%- for want in cis_custom_waf_rules -%}
+  {%- set matches = (waf_existing_rules | selectattr('description', 'equalto', want.description) | list)
+                  + (waf_existing_rules | selectattr('expression', 'equalto', want.expression) | list) -%}
+  {%- set match = (matches | rejectattr('id', 'in', taken_ids) | list | first) | default({}) -%}
+  {%- set rule = match | combine({
+        'description': want.description,
+        'action': want.action,
+        'expression': want.expression,
+        'enabled': want.enabled | default(true) | bool
+      }) -%}
+  {%- if rule.id is defined -%}
+    {%- set _ = taken_ids.append(rule.id) -%}
+  {%- endif -%}
+  {%- set _ = declared.append(rule | dict2items | selectattr('key', 'in', fields) | list | items2dict) -%}
 {%- endfor -%}
-{{ {'rules': rules} | to_nice_json(indent=2) }}
+
+{%- set others = [] -%}
+{%- for rule in waf_existing_rules if rule.id not in taken_ids -%}
+  {%- set _ = others.append(rule | dict2items | selectattr('key', 'in', fields) | list | items2dict) -%}
+{%- endfor -%}
+
+{{ {'rules': declared + others} | to_nice_json(indent=2) }}
