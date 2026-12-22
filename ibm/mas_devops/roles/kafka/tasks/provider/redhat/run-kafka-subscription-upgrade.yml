@@ -91,6 +91,15 @@
 
 # 4. Upgrade Subscription
 # -----------------------------------------------------------------------------
+# The Strimzi operator that is installed is not an entry of the channel it moves to (0.49.1 is not in strimzi-1.x),
+# so OLM has no upgrade path and creates no install plan when only the channel is changed. The subscription is
+# replaced instead, see strimzi-switch-channel.yml
+- name: "Replace the {{ kafka_operator_name }} subscription with one on the {{ kafka_default_channel }} channel"
+  include_tasks: tasks/provider/redhat/strimzi-switch-channel.yml
+  vars:
+    target_channel: "{{ kafka_default_channel }}"
+  when: kafka_provider == 'strimzi'
+
 # apply_subscription creates the subscription or updates the existing one, and the approval mode is left as the
 # subscription has it. Under Manual approval it announces the pending install plan and waits for it to be approved
 # out-of-band.
@@ -99,12 +108,14 @@
     namespace: "{{ kafka_namespace }}"
     package_name: "{{ kafka_operator_name }}"
     package_channel: "{{ kafka_default_channel }}"
+  when: kafka_provider != 'strimzi'
 
 # In both modes this returns once the subscription has reached the head of the new channel
 - name: "Wait for install plan approval"
   ibm.mas_devops.wait_for_subscription_approval:
     namespace: "{{ kafka_namespace }}"
     package_name: "{{ kafka_operator_name }}"
+  when: kafka_provider != 'strimzi'
 
 # Rerun install to reapply csv, subscription, and update any configs
 # This handles upgrading the version of Kafka as well after we upgrade the
