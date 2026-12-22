@@ -3,16 +3,22 @@
 #
 # TO ADD A RULE: append an entry below. Nothing else needs to change.
 #
-#   description  unique name of the rule
-#   action       block | managed_challenge | js_challenge | challenge | log | skip
-#   expression   CIS rule expression
-#   enabled      optional, default true
+#   description        unique name of the rule
+#   action             block | managed_challenge | js_challenge | challenge | log | skip
+#   expression         CIS rule expression
+#   enabled            optional, default true
+#   action_parameters  optional, e.g. {products: [waf]} for a "skip" (bypass) rule
+#   logging            optional, e.g. {enabled: true}
 #
 # - Rules are applied in the order listed, ahead of every other custom rule in the zone
 #   (e.g. the MAS IP allowlist). Put rules that must win first.
 # - An existing rule with the same description OR the same expression is replaced by the entry
 #   here, so rules created by hand are taken over and not duplicated.
 # - Removing an entry does NOT delete the rule from CIS.
+
+# Domain of this instance (AI Service-only mode has no mas_domain).
+cis_waf_domain: "{{ mas_domain | default(aiservice_domain, true) }}"
+
 cis_custom_waf_rules:
 
   # Mandate: block all Tor traffic. Keep first. CIS_BLOCK_TOR=false leaves the rule disabled.
@@ -21,10 +27,26 @@ cis_custom_waf_rules:
     expression: '(ip.src.continent eq "T1")'
     enabled: "{{ cis_block_tor }}"
 
-  - description: mas-block-valuemetric-endpoints
-    action: block
-    expression: '(http.host contains "{{ mas_domain | default(aiservice_domain, true) }}" and (http.request.uri.path contains "/valuemetric/monthly" or http.request.uri.path contains "/valuemetric/peak"))'
+  - description: Bypass WAF for Upload Report Request
+    action: skip
+    action_parameters:
+      products: [waf]
+    logging:
+      enabled: true
+    expression: >-
+      (http.request.uri.path contains "maximo/webclient/utility/uploadfile.jsp"
+      or http.request.uri.path contains "maximo/webclient/utility/uploadattachment.jsp")
+      and http.host contains "main.manage"
+      and http.host contains "{{ cis_waf_domain }}"
 
-  - description: Block tab-obfuscated path traversal on auth subdomains
-    action: block
-    expression: '(starts_with(http.host, "auth.") and (http.request.uri.path contains "%09." or http.request.uri.path contains "%2f..%2f" or http.request.uri.path contains "%2F..%2F" or http.request.uri.path contains "%2F..%2f" or http.request.uri.path contains "%2f..%2F"))'
+  - description: Bypass WAF for Assist
+    action: skip
+    action_parameters:
+      products: [waf]
+    logging:
+      enabled: true
+    expression: >-
+      (http.request.uri.path contains "/api/document/collections" and http.host contains "main.assist" and http.host contains "{{ cis_waf_domain }}")
+      or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/knowledge" and http.request.method eq "PUT" and http.host contains ".assist.")
+      or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/AImodels" and http.request.method eq "PUT" and http.host contains ".assist.")
+      or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/flows" and http.request.method eq "PUT" and http.host contains ".assist.")
