@@ -11,6 +11,7 @@ Key features:
 - Handles component-specific backup versions
 - Automatic cleanup of temporary files
 - Configurable upload timeouts for large archives
+- Splits archives larger than a configurable size into parts, to stay under per-file size limits (for example the 25GB limit on Artifactory)
 
 ## Prerequisites
 
@@ -52,6 +53,7 @@ Key features:
 | [`artifactory_url`](#artifactory_url) | No | `https://na.artifactory.swg-devops.com/artifactory` |
 | [`backup_temp_dir`](#backup_temp_dir) | No | `<mas_backup_dir>/mas-<mas_instance_id>-backup-<backup_version>` |
 | [`upload_timeout`](#upload_timeout) | No | `10800` |
+| [`archive_split_size`](#archive_split_size) | No | `0` (do not split) |
 
 The S3 variables are required when uploading to AWS S3 or S3-compatible storage, and the Artifactory variables when uploading to Artifactory. If S3 credentials are provided, the S3 upload takes precedence over Artifactory.
 
@@ -254,6 +256,16 @@ Maximum time in seconds to wait for the upload to complete. Useful for large arc
 - **Optional**
 - Environment Variable: None
 - Default: `10800` (3 hours)
+
+#### archive_split_size
+
+Maximum size of a single uploaded file, in the format accepted by `split -b` (for example `20G` or `500M`). An archive that is larger than this is streamed through `split` and uploaded as `<archive>.tar.gz.part-000`, `<archive>.tar.gz.part-001`, and so on, together with a `<archive>.tar.gz.parts` manifest that lists the part names in order. Archives that fit in a single file are uploaded unchanged as `<archive>.tar.gz`. The `download_backup_archive` role detects the manifest and reassembles the parts automatically.
+
+Splitting is disabled by default, so archives are always uploaded as a single file unless this is set.
+
+- **Optional**
+- Environment Variable: `ARCHIVE_SPLIT_SIZE`
+- Default: `0` (do not split)
 
 ## Example Playbook
 

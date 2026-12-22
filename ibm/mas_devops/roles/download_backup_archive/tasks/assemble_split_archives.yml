@@ -1,0 +1,32 @@
+---
+# Reassemble archives that were split on upload, removing each part once it has been appended
+# so that the temporary directory never holds much more than one copy of the archive.
+- name: "Verify all parts of split archives were downloaded"
+  ansible.builtin.stat:
+    path: "{{ backup_temp_dir }}/mas-{{ mas_instance_id }}-backups/{{ item }}"
+  register: split_parts_stat
+  loop: "{{ split_archive_parts.values() | list | flatten }}"
+
+- name: "Fail if any part of a split archive is missing"
+  ansible.builtin.fail:
+    msg: "Part {{ item.item }} of a split archive was not downloaded"
+  when: not item.stat.exists
+  loop: "{{ split_parts_stat.results }}"
+
+- name: "Reassemble split archives"
+  ansible.builtin.shell:
+    cmd: |
+      set -e
+      cd {{ backup_temp_dir }}/mas-{{ mas_instance_id }}-backups
+      rm -f {{ item.key }}
+      for part in {{ item.value | join(' ') }}; do
+        cat "$part" >> {{ item.key }}
+        rm -f "$part"
+      done
+      rm -f {{ item.key }}.parts
+    executable: /bin/bash
+  register: assemble_results
+  changed_when: assemble_results.rc == 0
+  loop: "{{ split_archive_parts | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"

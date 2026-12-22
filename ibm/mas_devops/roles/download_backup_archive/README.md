@@ -14,6 +14,7 @@ Key features:
 - Configurable download timeouts for large archives
 - **Optional** cleanup of temporary files after extraction
 - Verification of downloaded archive integrity
+- Automatic reassembly of archives that `upload_backup_archive` split into parts (`<archive>.tar.gz.part-NNN`, listed in a `<archive>.tar.gz.parts` manifest)
 
 ## Prerequisites
 

@@ -5,12 +5,39 @@
     msg: "artifactory_repository is required when downloading from Artifactory"
   when: artifactory_repository is not defined or artifactory_repository == ''
 
+# Archives larger than the upload split size are stored as parts described by a .parts manifest
+- name: "Check for manifests of split archives on Artifactory"
+  ansible.builtin.command:
+    cmd: >
+      curl -X GET
+      -u {{ artifactory_username }}:{{ artifactory_token }}
+      -o {{ backup_temp_dir }}/mas-{{ mas_instance_id }}-backups/{{ item }}.parts
+      {{ artifactory_url }}/{{ artifactory_repository }}/mas-{{ mas_instance_id }}-backups/{{ item }}.parts
+      --max-time 300
+      --connect-timeout 60
+      --fail
+      --silent
+      --location
+  register: artifactory_manifest_results
+  changed_when: false
+  failed_when: false
+  no_log: true
+  loop: "{{ backup_archives_to_download }}"
+
+- name: "Set archives that were split on upload"
+  ansible.builtin.set_fact:
+    split_manifest_archives: "{{ artifactory_manifest_results.results | selectattr('rc', 'equalto', 0) | map(attribute='item') | list }}"
+
+- name: "Resolve files to download"
+  ansible.builtin.include_tasks: resolve_split_archives.yml
+
 - name: "Display Artifactory download information"
   ansible.builtin.debug:
     msg:
       - "Downloading from Artifactory: {{ artifactory_url }}"
       - "Repository: {{ artifactory_repository }}"
       - "Number of archives: {{ backup_archives_to_download | length }}"
+      - "Number of files: {{ backup_files_to_download | length }}"
       - "Archives: {{ backup_archives_to_download }}"
       - "Download to: {{ backup_temp_dir }}"
 
@@ -31,7 +58,7 @@
   changed_when: artifactory_download_results.rc == 0
   failed_when: false
   no_log: true
-  loop: "{{ backup_archives_to_download }}"
+  loop: "{{ backup_files_to_download }}"
 
 - name: "Process download results"
   ansible.builtin.set_fact:
@@ -42,7 +69,7 @@
   ansible.builtin.stat:
     path: "{{ backup_temp_dir }}/mas-{{ mas_instance_id }}-backups/{{ item }}"
   register: downloaded_archives_stat
-  loop: "{{ backup_archives_to_download }}"
+  loop: "{{ backup_files_to_download }}"
 
 - name: "Display Artifactory download results"
   ansible.builtin.debug:
@@ -75,5 +102,9 @@
 - name: "Display download summary"
   ansible.builtin.debug:
     msg:
-      - "Successfully downloaded {{ backup_archives_to_download | length }} archive(s) from Artifactory"
+      - "Successfully downloaded {{ backup_files_to_download | length }} file(s) from Artifactory"
       - "Total size: {{ (downloaded_archives_stat.results | map(attribute='stat.size') | sum / 1024 / 1024) | round(2) }} MB"
+
+- name: "Reassemble split archives"
+  ansible.builtin.include_tasks: assemble_split_archives.yml
+  when: split_archive_parts | length > 0

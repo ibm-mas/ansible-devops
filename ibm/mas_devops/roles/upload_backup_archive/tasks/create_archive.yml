@@ -53,31 +53,31 @@
     state: directory
     mode: '0755'
 
+- name: "Initialize list of files to upload"
+  ansible.builtin.set_fact:
+    backup_archives: []
+
+# Archives larger than archive_split_size are written as <archive>.tar.gz.part-000, -001, ... plus a
+# <archive>.tar.gz.parts manifest listing the part names (needed because the Artifactory server
+# rejects files over its per-file size limit). Smaller archives are uploaded as a single .tar.gz file.
 - name: "Create tar.gz archive for each backup directory"
-  ansible.builtin.command:
-    cmd: "tar -czf {{ backup_temp_dir }}/mas-{{ mas_instance_id }}-{{ item }}.tar.gz -C {{ mas_backup_dir }} {{ item }}"
-  register: tar_results
-  changed_when: tar_results.rc == 0
+  ansible.builtin.include_tasks: create_single_archive.yml
   loop: "{{ existing_backup_dirs }}"
 
-- name: "Verify archives were created"
+- name: "Verify files to upload were created"
   ansible.builtin.stat:
-    path: "{{ backup_temp_dir }}/mas-{{ mas_instance_id }}-{{ item }}.tar.gz"
+    path: "{{ item }}"
   register: archive_stats
-  loop: "{{ existing_backup_dirs }}"
+  loop: "{{ backup_archives }}"
 
-- name: "Fail if any archive was not created"
+- name: "Fail if any file to upload was not created"
   ansible.builtin.fail:
-    msg: "Failed to create archive {{ backup_temp_dir }}/mas-{{ mas_instance_id }}-{{ item.item }}.tar.gz"
+    msg: "Failed to create {{ item.item }}"
   when: not item.stat.exists
   loop: "{{ archive_stats.results }}"
-
-- name: "Build list of created archives"
-  ansible.builtin.set_fact:
-    backup_archives: "{{ archive_stats.results | map(attribute='stat.path') | list }}"
 
 - name: "Display archive information"
   ansible.builtin.debug:
     msg:
-      - "Created {{ backup_archives | length }} archives successfully:"
+      - "Created {{ backup_archives | length }} file(s) to upload successfully:"
       - "{% for item in archive_stats.results %}  - {{ item.stat.path | basename }}: {{ (item.stat.size / 1024 / 1024) | round(2) }} MB{% endfor %}"
