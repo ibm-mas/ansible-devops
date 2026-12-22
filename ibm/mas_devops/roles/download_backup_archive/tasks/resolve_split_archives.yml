@@ -1,0 +1,31 @@
+---
+# Work out which files need to be downloaded.
+# An archive that was split on upload has a <archive>.parts manifest listing its parts; for those archives
+# the parts are downloaded (and later reassembled) instead of the archive itself.
+#
+# Input: split_manifest_archives - archives whose .parts manifest was downloaded to the temp directory
+# Output: split_archive_parts - dict of archive name -> list of part file names
+#         backup_files_to_download - the files to download
+- name: "Read manifests of split archives"
+  ansible.builtin.slurp:
+    src: "{{ backup_temp_dir }}/mas-{{ mas_instance_id }}-backups/{{ item }}.parts"
+  register: split_manifests
+  loop: "{{ split_manifest_archives }}"
+
+- name: "Initialize split archive parts"
+  ansible.builtin.set_fact:
+    split_archive_parts: {}
+
+- name: "Record parts of split archives"
+  ansible.builtin.set_fact:
+    split_archive_parts: "{{ split_archive_parts | combine({item.item: (item.content | b64decode).split()}) }}"
+  loop: "{{ split_manifests.results }}"
+
+- name: "Set list of files to download"
+  ansible.builtin.set_fact:
+    backup_files_to_download: "{{ (backup_archives_to_download | difference(split_manifest_archives)) + (split_archive_parts.values() | list | flatten) }}"
+
+- name: "Display split archives"
+  ansible.builtin.debug:
+    msg: "{{ split_archive_parts | length }} archive(s) were split on upload: {{ split_archive_parts.keys() | list }}"
+  when: split_archive_parts | length > 0
