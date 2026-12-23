@@ -1,15 +1,7 @@
 ---
-# All CIS WAF configuration, built as ONE JSON payload (templates/cis/waf_payload.json.j2).
-#
-#   1. read the rules now in each phase
-#   2. render the whole payload once and print it (this is exactly what gets applied)
-#   3. PUT each phase's body (CIS has one endpoint per phase, so one PUT per key in the payload)
-#   4. verify what CIS stored
-#
-# Inputs : waf_managed_supported  true for non-legacy zones (managed rulesets exist)
-#          cis_waf                custom rules are applied only when true
-#
-# Runs after cis_ip_allowlist.yml so the declared custom rules stay ahead of the allowlist rule.
+# Builds all CIS WAF configuration as one JSON payload (templates/cis/waf_payload.json.j2),
+# PUTs each phase that differs from CIS, then verifies what CIS stored.
+# Inputs: waf_managed_supported (non-legacy zones), cis_waf (custom rules).
 
 - name: "cis waf : inputs"
   ansible.builtin.include_vars: "{{ item }}"
@@ -30,7 +22,6 @@
   changed_when: false
   no_log: true
 
-# ---------------------------------------------------------------- managed ruleset ids
 - name: "cis waf : managed ruleset ids by name"
   when: waf_managed_supported | bool
   ansible.builtin.shell: |
@@ -70,7 +61,6 @@
       cis_waf_paranoia_level must be PL1-PL4 (got {{ cis_waf_paranoia_level }}).
     quiet: true
 
-# ---------------------------------------------------------------- build
 - name: "cis waf : read current rules"
   ansible.builtin.uri:
     url: "{{ cis_zone_api_url }}/rulesets/phases/{{ item }}/entrypoint"
@@ -95,10 +85,7 @@
   ansible.builtin.debug:
     msg: "{{ waf_payload }}"
 
-# A phase is only written when the rules CIS holds differ from the payload. The comparison
-# uses only the fields we send (cis_waf_rule_fields), so CIS-added fields such as
-# last_updated / ref / version do not count as a difference. If CIS ever returns a rule in a
-# shape that never matches, the phase is simply written each run (safe, but not free).
+# Compares only the fields we send, so CIS-added fields (last_updated, ref, ...) do not count.
 - name: "cis waf : phases that differ from CIS"
   ansible.builtin.set_fact:
     waf_changed_phases: >-
@@ -120,7 +107,6 @@
       {% for phase in waf_payload %}{{ phase }}:
       {{ 'differs, will be updated' if phase in waf_changed_phases else 'already up to date, no CIS write' }}{{ '; ' if not loop.last }}{% endfor %}
 
-# ---------------------------------------------------------------- apply
 - name: "cis waf : apply"
   ansible.builtin.uri:
     url: "{{ cis_zone_api_url }}/rulesets/phases/{{ item.key }}/entrypoint"
@@ -133,7 +119,7 @@
   loop_control:
     label: "{{ item.key }}"
   register: _cis_waf_put
-  # retry only throttling / server errors; a rejected payload fails straight away
+  # retry only throttling / server errors
   retries: 5
   delay: 30
   until: _cis_waf_put.status not in [429, 500, 502, 503, 504]
@@ -151,8 +137,6 @@
   loop_control:
     label: "{{ item.item.key }}"
 
-# ---------------------------------------------------------------- verify
-# Phases that were written: CIS's response. Phases that were already up to date: what we read.
 - name: "cis waf : rules as stored by CIS"
   ansible.builtin.set_fact:
     waf_applied_rules: >-
@@ -189,10 +173,7 @@
     fail_msg: "CIS does not hold the declared custom rules as expected. First rule: {{ _stored[0].description }}; rules: {{ _stored | map(attribute='description') | list }}"
     success_msg: "Custom WAF rules in place; first rule: {{ _stored[0].description }}"
 
-# ---------------------------------------------------------------- Tor: Onion Routing off
-# Tor mandate, second half. Only a warning when it fails, because the setting may not be
-# reachable through the API; then turn it off in CIS: Reliability > Routing.
-# Read first, so nothing is written when it is already off.
+# Only a warning on failure: if the API cannot set it, turn it off in CIS under Reliability > Routing.
 - name: "cis waf : read Onion Routing"
   when: cis_waf | bool and cis_block_tor | bool
   ansible.builtin.uri:

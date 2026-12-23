@@ -1,34 +1,17 @@
 {#-
-  The complete WAF configuration for the zone, as ONE JSON document. One key per CIS phase;
-  each value is the exact body PUT to .../rulesets/phases/<phase>/entrypoint.
-
-    http_request_firewall_managed   CIS Managed + OWASP Core rulesets (PL, score threshold, anomaly rule)
-    http_request_firewall_custom    custom rules (Tor block, bypass rules, ... then the IP allowlist etc.)
-
-  Inputs
-    cis_waf_paranoia_level, cis_waf_score_threshold, cis_waf_owasp_anomaly_rule_id   defaults/main.yaml
-    managed_ruleset_rules_to_disable                                                 vars/managed_ruleset_rules_to_disable.yml
-    cis_custom_waf_rules                                                             vars/custom_waf_rules.yml
-    waf_existing_rules  (phase -> rules now in the zone), waf_managed_*              set by tasks/providers/cis/cis_waf.yml
-
-  Nothing already in the zone is dropped:
-    - custom rules we do not declare (e.g. the MAS IP allowlist) are kept, with their ids, after the declared ones
-    - managed rules that are not our two execute rules (e.g. "skip" rules) are kept
-    - overrides already on the two rulesets are merged; only the entries we set are overwritten
-  A phase is only emitted when it applies (managed: non-legacy zones; custom: cis_waf).
-
-  To apply an exported JSON instead, point cis_waf_payload_template at a file of the same shape.
+  The WAF configuration for the zone as one JSON document: one key per CIS phase, each value
+  the body PUT to .../rulesets/phases/<phase>/entrypoint. Rules already in the zone that we do
+  not manage are kept, and overrides already on the two rulesets are merged, not replaced.
 -#}
 {%- set fields = cis_waf_rule_fields -%}
 {%- set payload = {} -%}
 
-{#- ======================= managed phase ======================= -#}
 {%- if waf_managed_supported | bool -%}
   {%- set existing = waf_existing_rules['http_request_firewall_managed'] or [] -%}
   {%- set both = [waf_managed_ruleset_id, waf_owasp_ruleset_id] -%}
   {%- set disable = managed_ruleset_rules_to_disable | map(attribute='rule_id') | unique | list -%}
 
-  {#- keep rules that are not our two execute rules (e.g. "skip" rules); remember those two as they are now -#}
+  {#- keep rules that are not our two execute rules; remember those two as they are now -#}
   {%- set other_rules = [] -%}
   {%- set current = {} -%}
   {%- for rule in existing -%}
@@ -40,12 +23,10 @@
     {%- endif -%}
   {%- endfor -%}
 
-  {#- Overrides already on a ruleset are MERGED, not replaced: anything we do not set is kept as it is.
-      Entries we do set (the disable list, the anomaly rule, the paranoia-level categories) always win. -#}
+  {#- existing overrides are merged; the entries we set (disable list, anomaly rule, paranoia categories) win -#}
   {%- set old_managed = ((current.get(waf_managed_ruleset_id) or {}).get('action_parameters') or {}).get('overrides') or {} -%}
   {%- set old_owasp = ((current.get(waf_owasp_ruleset_id) or {}).get('action_parameters') or {}).get('overrides') or {} -%}
 
-  {#- CIS Managed Ruleset: disable the listed rules -#}
   {%- set managed_rules = [] -%}
   {%- for r in old_managed.get('rules', []) if r.get('id') not in disable -%}
     {%- set _ = managed_rules.append(r) -%}
@@ -53,7 +34,6 @@
   {%- for id in disable if id in waf_managed_rule_ids -%}
     {%- set _ = managed_rules.append({'id': id, 'action': 'block', 'enabled': false}) -%}
   {%- endfor -%}
-  {#- CIS OWASP Core Ruleset: anomaly rule ON with the threshold, listed rules off, paranoia levels above the chosen one off -#}
   {%- set owasp_rules = [] -%}
   {%- for r in old_owasp.get('rules', []) if r.get('id') not in disable and r.get('id') != cis_waf_owasp_anomaly_rule_id -%}
     {%- set _ = owasp_rules.append(r) -%}
@@ -97,12 +77,10 @@
   {%- set _ = payload.update({'http_request_firewall_managed': {'rules': other_rules + [managed_rule, owasp_rule]}}) -%}
 {%- endif -%}
 
-{#- ======================= custom phase ======================= -#}
 {%- if cis_waf | bool -%}
   {%- set existing = waf_existing_rules['http_request_firewall_custom'] or [] -%}
 
-  {#- Declared rules: an existing rule with the same description or expression is taken over (same id,
-      declared values written over it). Declared rules that do not exist yet get no id. -#}
+  {#- an existing rule with the same description or expression is taken over (keeps its id) -#}
   {%- set wanted = [] -%}
   {%- set taken_ids = [] -%}
   {%- for want in cis_custom_waf_rules -%}
@@ -122,10 +100,8 @@
     {%- set _ = updated.update({rule.id: rule}) -%}
   {%- endfor -%}
 
-  {#- Order. The FIRST declared rule (Tor) is always position 1. Declared rules that are new come right
-      after it. Every other rule keeps its current position; declared rules that already exist are
-      updated in place. Nothing is moved when the zone is already correct, so on a zone shared by
-      several instances, runs do not reorder each other's rules and cause a write every time. -#}
+  {#- The first declared rule (Tor) is always position 1, new declared rules follow it, and every other
+      rule keeps its position, so runs for different instances on a shared zone do not reorder rules. -#}
   {%- set first = wanted | first -%}
   {%- set rules = [first] -%}
   {%- for rule in wanted[1:] if rule.id is not defined -%}

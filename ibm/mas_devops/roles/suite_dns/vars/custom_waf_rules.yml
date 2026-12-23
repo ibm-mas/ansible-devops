@@ -1,29 +1,16 @@
 ---
-# Custom WAF rules (phase http_request_firewall_custom) managed by this role.
+# Custom WAF rules applied to the CIS zone. To add a rule, append an entry below.
+# Fields: description, action, expression, and optionally enabled, action_parameters, logging.
 #
-# TO ADD A RULE: append an entry below. Nothing else needs to change.
-#
-#   description        unique name of the rule
-#   action             block | managed_challenge | js_challenge | challenge | log | skip
-#   expression         CIS rule expression
-#   enabled            optional, default true
-#   action_parameters  optional, e.g. {products: [waf]} for a "skip" (bypass) rule
-#   logging            optional, e.g. {enabled: true}
-#
-# - These rules belong to the CIS ZONE, not to one MAS instance: a zone serves many MAS instances and
-#   every one of them renders the SAME rules, so the first instance creates a rule and the others find
-#   it unchanged. Scope a rule to the zone with {{ _cis_domain_name }} (the CIS domain, e.g.
-#   ibmmasivt.com). Do not use an instance domain (mas_domain) in a description or expression.
-# - The FIRST entry is always placed first in the zone (the Tor block). Entries that do not exist
-#   yet are added right after it. Entries that already exist stay where they are and are updated in
-#   place, so runs for different instances on a shared zone never reorder each other's rules.
-# - An existing rule with the same description OR the same expression is replaced by the entry
-#   here, so rules created by hand are taken over and not duplicated.
-# - Removing an entry does NOT delete the rule from CIS.
+# - Rules belong to the zone, shared by many MAS instances: scope them with {{ _cis_domain_name }},
+#   never an instance domain (mas_domain).
+# - The first entry is always placed first in the zone (the Tor block); new entries follow it.
+# - An existing rule with the same description or expression is taken over, not duplicated.
+# - Removing an entry does not delete the rule from CIS.
 
 cis_custom_waf_rules:
 
-  # Mandate: block all Tor traffic. Keep first. CIS_BLOCK_TOR=false leaves the rule disabled.
+  # Keep first. CIS_BLOCK_TOR=false leaves the rule disabled.
   - description: mas-block-tor-traffic
     action: block
     expression: '(ip.src.continent eq "T1")'
