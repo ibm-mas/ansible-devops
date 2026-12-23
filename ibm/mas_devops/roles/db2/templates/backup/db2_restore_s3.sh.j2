@@ -321,12 +321,32 @@ echo ""
 
 echo "STEP 9: Restore Db2 from full backup"
 
+# When the target database does not exist yet (e.g. a new database in a multi-database instance),
+# Db2 creates it unencrypted unless ENCRYPT is specified, which fails with SQL1743N for an encrypted
+# backup image. ENCRYPT cannot be specified when restoring into an existing database (SQL1744N).
+ENCRYPT_OPTS=""
+if ! db2 list db directory | grep -qiE "^ Database name +=[[:space:]]+${DATABASE}[[:space:]]*$"; then
+    echo "INFO: Database ${DATABASE} is not in the Db2 database directory, restoring into a new encrypted database using master key label ${MASTER_KEY_LABEL}"
+    ENCRYPT_OPTS="encrypt master key label ${MASTER_KEY_LABEL}"
+
+    # A restore into a new database reuses the active log path stored in the backup image
+    # (/mnt/logs/active/<DATABASE>/ on Db2U). The per-database directory does not exist on the
+    # target until the database is created, which fails with SQL5099N reason code 2.
+    ACTIVE_LOG_BASE=/mnt/logs/active
+    if [ -d "${ACTIVE_LOG_BASE}" ]; then
+        echo "INFO: Creating active log path ${ACTIVE_LOG_BASE}/${DATABASE}"
+        mkdir -p "${ACTIVE_LOG_BASE}/${DATABASE}"
+    else
+        echo "WARN: ${ACTIVE_LOG_BASE} not found, not creating the active log path for ${DATABASE}"
+    fi
+fi
+
 if [[ "$backup_contain_logs" == "true" && "$logarchmeth1_enabled" == "true" ]]; then
     echo "INFO: Restoring database ${DATABASE} from backup timestamp ${DB2_BACKUP_TIMESTAMP}..."
-    restore_cmd=$(db2 -v restore db ${DATABASE} from ${POD_BACKUP_PATH} taken at ${DB2_BACKUP_TIMESTAMP} into ${DATABASE} logtarget ${POD_BACKUP_PATH} replace existing without prompting)
+    restore_cmd=$(db2 -v restore db ${DATABASE} from ${POD_BACKUP_PATH} taken at ${DB2_BACKUP_TIMESTAMP} into ${DATABASE} logtarget ${POD_BACKUP_PATH} replace existing ${ENCRYPT_OPTS} without prompting)
 else
     echo "INFO: Restoring database ${DATABASE} from backup timestamp ${DB2_BACKUP_TIMESTAMP} WITHOUT logs..."
-    restore_cmd=$(db2 -v restore db ${DATABASE} from ${POD_BACKUP_PATH} taken at ${DB2_BACKUP_TIMESTAMP} into ${DATABASE} replace existing without prompting)
+    restore_cmd=$(db2 -v restore db ${DATABASE} from ${POD_BACKUP_PATH} taken at ${DB2_BACKUP_TIMESTAMP} into ${DATABASE} replace existing ${ENCRYPT_OPTS} without prompting)
 fi
 rc=$?
 if [ $rc -ne 0 ]; then
