@@ -410,16 +410,18 @@ The OWASP anomaly-score rule that carries the threshold. It is explicitly **enab
 #### cis_waf_payload_template
 Template that renders the **whole WAF configuration as one JSON document**: `{"http_request_firewall_managed": {"rules": [...]}, "http_request_firewall_custom": {"rules": [...]}}`. The default is `templates/cis/waf_payload.json.j2`; point this at another template, or at an exported JSON file of the same shape, to apply a different configuration. The complete JSON is printed in the run log before it is applied. CIS has one endpoint per phase, so each key is sent with its own `PUT`, and **only when it differs from what CIS already holds** (so an unchanged zone gets no writes).
 
-The default template sets the OWASP paranoia level, the anomaly threshold and the anomaly rule (variables above), and disables the rules in `vars/managed_ruleset_rules_to_disable.yml`. Other rules already in the managed entrypoint (for example `skip` bypass rules) are kept ahead of the two ruleset rules. Overrides made by hand on the CIS Managed / OWASP rulesets are **replaced** by the configured values.
+The default template sets the OWASP paranoia level, the anomaly threshold and the anomaly rule (variables above), and disables the rules in `vars/managed_ruleset_rules_to_disable.yml`. Other rules already in the managed entrypoint (for example `skip` bypass rules) are kept ahead of the two ruleset rules. Overrides already on the CIS Managed / OWASP rulesets are **merged**: only the entries we set (the disable list, the anomaly rule, the `paranoia-level-*` categories) are overwritten.
 
 - **Optional**
 - Environment Variable: `CIS_WAF_PAYLOAD_TEMPLATE`
 - Default: `cis/waf_payload.json.j2`
 
 #### Custom WAF rules (`vars/custom_waf_rules.yml`)
-Custom WAF rules are declared as data in `vars/custom_waf_rules.yml`. **To add a rule, append an entry** with `description`, `action`, `expression` and optionally `enabled`, `action_parameters` and `logging`; no task or template changes are needed. Currently declared: Tor block (`(ip.src.continent eq "T1")`), `Bypass WAF for Upload Report Request` and `Bypass WAF for Assist` (both `skip` rules for the WAF, scoped to the instance domain).
+Custom WAF rules are declared as data in `vars/custom_waf_rules.yml`. **To add a rule, append an entry** with `description`, `action`, `expression` and optionally `enabled`, `action_parameters` and `logging`; no task or template changes are needed. Currently declared: Tor block (`(ip.src.continent eq "T1")`), `Bypass WAF for Upload Report Request` and `Bypass WAF for Assist` (both `skip` rules for the WAF, scoped to the CIS zone domain).
 
-- Declared rules are placed **first**, in the declared order. Every other custom rule in the zone (such as the IP allowlist) is kept after them.
+- The first declared rule (the Tor block) is always the first rule in the zone. Declared rules that do not exist yet are added right after it. Declared rules that already exist stay where they are and are updated in place, so several instances on one zone never reorder each other.
+- Rules that are not declared here (the IP allowlist rules of any instance, hand-made rules) are kept untouched, with the same ID and position. Nothing is deleted.
+- These are zone-level rules: every MAS instance on the zone renders the same ones, so the first instance creates them and the others find them unchanged. They are scoped with the CIS zone domain (`_cis_domain_name`), never an instance domain.
 - An existing rule with the same description or the same expression is replaced by the declared one and keeps its id, so rules created in the console are taken over and not duplicated.
 - Removing an entry does not delete the rule from CIS.
 - `cis_waf` must be true.

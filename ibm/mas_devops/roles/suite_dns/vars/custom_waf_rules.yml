@@ -10,14 +10,16 @@
 #   action_parameters  optional, e.g. {products: [waf]} for a "skip" (bypass) rule
 #   logging            optional, e.g. {enabled: true}
 #
-# - Rules are applied in the order listed, ahead of every other custom rule in the zone
-#   (e.g. the MAS IP allowlist). Put rules that must win first.
+# - These rules belong to the CIS ZONE, not to one MAS instance: a zone serves many MAS instances and
+#   every one of them renders the SAME rules, so the first instance creates a rule and the others find
+#   it unchanged. Scope a rule to the zone with {{ _cis_domain_name }} (the CIS domain, e.g.
+#   ibmmasivt.com). Do not use an instance domain (mas_domain) in a description or expression.
+# - The FIRST entry is always placed first in the zone (the Tor block). Entries that do not exist
+#   yet are added right after it. Entries that already exist stay where they are and are updated in
+#   place, so runs for different instances on a shared zone never reorder each other's rules.
 # - An existing rule with the same description OR the same expression is replaced by the entry
 #   here, so rules created by hand are taken over and not duplicated.
 # - Removing an entry does NOT delete the rule from CIS.
-
-# Domain of this instance (AI Service-only mode has no mas_domain).
-cis_waf_domain: "{{ mas_domain | default(aiservice_domain, true) }}"
 
 cis_custom_waf_rules:
 
@@ -37,7 +39,7 @@ cis_custom_waf_rules:
       (http.request.uri.path contains "maximo/webclient/utility/uploadfile.jsp"
       or http.request.uri.path contains "maximo/webclient/utility/uploadattachment.jsp")
       and http.host contains "main.manage"
-      and http.host contains "{{ cis_waf_domain }}"
+      and http.host contains "{{ _cis_domain_name }}"
 
   - description: Bypass WAF for Assist
     action: skip
@@ -46,7 +48,7 @@ cis_custom_waf_rules:
     logging:
       enabled: true
     expression: >-
-      (http.request.uri.path contains "/api/document/collections" and http.host contains "main.assist" and http.host contains "{{ cis_waf_domain }}")
+      (http.request.uri.path contains "/api/document/collections" and http.host contains "main.assist" and http.host contains "{{ _cis_domain_name }}")
       or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/knowledge" and http.request.method eq "PUT" and http.host contains ".assist.")
       or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/AImodels" and http.request.method eq "PUT" and http.host contains ".assist.")
       or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/flows" and http.request.method eq "PUT" and http.host contains ".assist.")

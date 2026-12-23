@@ -173,16 +173,21 @@
     fail_msg: "Rule {{ cis_waf_owasp_anomaly_rule_id }} is not enabled with score_threshold {{ cis_waf_score_threshold }}: {{ _anomaly_rule }}"
     success_msg: "OWASP {{ cis_waf_paranoia_level }}: rule {{ cis_waf_owasp_anomaly_rule_id }} enabled, score_threshold {{ cis_waf_score_threshold }}"
 
-- name: "cis waf : check the declared custom rules are first, in order"
+- name: "cis waf : check the custom rules are in place"
   when: "'http_request_firewall_custom' in waf_applied_rules"
   vars:
-    _first_rules: "{{ waf_applied_rules['http_request_firewall_custom'][:cis_custom_waf_rules | length] }}"
+    _stored: "{{ waf_applied_rules['http_request_firewall_custom'] }}"
+    _stored_by_desc: "{{ dict(_stored | map(attribute='description') | zip(_stored | map(attribute='enabled'))) }}"
   ansible.builtin.assert:
     that:
-      - _first_rules | map(attribute='description') | list == cis_custom_waf_rules | map(attribute='description') | list
-      - _first_rules | map(attribute='enabled') | list == cis_custom_waf_rules | map(attribute='enabled', default=true) | map('bool') | list
-    fail_msg: "CIS did not store the declared rules first, in order: {{ _first_rules | map(attribute='description') | list }}"
-    success_msg: "Custom WAF rules first, in order: {{ _first_rules | map(attribute='description') | list }}"
+      # the Tor rule is the first rule in the zone
+      - _stored[0].description == cis_custom_waf_rules[0].description
+      # every declared rule exists with the declared enabled flag
+      - cis_custom_waf_rules | map(attribute='description') | select('in', _stored_by_desc) | list | length == cis_custom_waf_rules | length
+      - cis_custom_waf_rules | selectattr('enabled', 'defined') | map(attribute='description') | map('extract', _stored_by_desc) | map('bool') | list
+        == cis_custom_waf_rules | selectattr('enabled', 'defined') | map(attribute='enabled') | map('bool') | list
+    fail_msg: "CIS does not hold the declared custom rules as expected. First rule: {{ _stored[0].description }}; rules: {{ _stored | map(attribute='description') | list }}"
+    success_msg: "Custom WAF rules in place; first rule: {{ _stored[0].description }}"
 
 # ---------------------------------------------------------------- Tor: Onion Routing off
 # Tor mandate, second half. Only a warning when it fails, because the setting may not be
