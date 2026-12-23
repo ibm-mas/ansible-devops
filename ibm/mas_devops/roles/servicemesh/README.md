@@ -18,6 +18,7 @@ Installs and configures an instance of [Red Hat OpenShift Service Mesh](https://
 | [`install_kiali`](#install_kiali) | No | `false` |
 | [`kiali_channel`](#kiali_channel) | No | `stable` |
 | [`kiali_starting_csv`](#kiali_starting_csv) | No | `kiali-operator.v2.33.1` |
+| [`prometheus_url`](#prometheus_url) | No | `https://thanos-querier.openshift-monitoring.svc.cluster.local:9091` |
 
 ### Service Mesh Configuration
 
@@ -135,12 +136,41 @@ Starting ClusterServiceVersion (CSV) for the Kiali operator subscription.
 - Environment Variable: `KIALI_CSV`
 - Default: `kiali-operator.v2.33.1`
 
+#### prometheus_url
+
+Prometheus URL that the Kiali instance uses to retrieve metrics.
+
+- **Optional**
+- Environment Variable: None, set it as a playbook variable
+- Default: `https://thanos-querier.openshift-monitoring.svc.cluster.local:9091`
+
+Defaults to the OpenShift monitoring Thanos querier. Only used when Kiali is installed.
+
 ## Example Playbook
+
+Install Service Mesh and Kiali:
 
 ```yaml
 - hosts: localhost
   vars:
     install_kiali: "true"
+  roles:
+    - ibm.mas_devops.servicemesh
+```
+
+Variables other than `prometheus_url` can also be supplied through their environment variable, for example:
+
+```bash
+export INSTALL_KIALI=true
+export SERVICEMESH_NAMESPACE=istio-system
+```
+
+Uninstall Service Mesh and Kiali:
+
+```yaml
+- hosts: localhost
+  vars:
+    servicemesh_action: uninstall
   roles:
     - ibm.mas_devops.servicemesh
 ```
