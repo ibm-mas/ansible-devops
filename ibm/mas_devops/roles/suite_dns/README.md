@@ -408,7 +408,7 @@ The OWASP anomaly-score rule that carries the threshold. It is explicitly **enab
 - Default: `6179ae15870a4bb7b2d480d4843b323c`
 
 #### cis_waf_payload_template
-Template that renders the **whole WAF configuration as one JSON document**: `{"http_request_firewall_managed": {"rules": [...]}, "http_request_firewall_custom": {"rules": [...]}}`. The default is `templates/cis/waf_payload.json.j2`; point this at another template, or at an exported JSON file of the same shape, to apply a different configuration. The complete JSON is printed in the run log before it is applied. CIS has one endpoint per phase, so each key is sent with its own `PUT`.
+Template that renders the **whole WAF configuration as one JSON document**: `{"http_request_firewall_managed": {"rules": [...]}, "http_request_firewall_custom": {"rules": [...]}}`. The default is `templates/cis/waf_payload.json.j2`; point this at another template, or at an exported JSON file of the same shape, to apply a different configuration. The complete JSON is printed in the run log before it is applied. CIS has one endpoint per phase, so each key is sent with its own `PUT`, and **only when it differs from what CIS already holds** (so an unchanged zone gets no writes).
 
 The default template sets the OWASP paranoia level, the anomaly threshold and the anomaly rule (variables above), and disables the rules in `vars/managed_ruleset_rules_to_disable.yml`. Other rules already in the managed entrypoint (for example `skip` bypass rules) are kept ahead of the two ruleset rules. Overrides made by hand on the CIS Managed / OWASP rulesets are **replaced** by the configured values.
 

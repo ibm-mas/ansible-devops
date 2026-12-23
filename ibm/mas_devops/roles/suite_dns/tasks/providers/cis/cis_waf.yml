@@ -81,17 +81,44 @@
   register: _cis_waf_current
   no_log: true
 
-- name: "cis waf : render the payload"
-  vars:
+- name: "cis waf : current rules per phase"
+  ansible.builtin.set_fact:
     waf_existing_rules: >-
       {{ dict(waf_phases | zip(_cis_waf_current.results
          | map(attribute='json.result.rules', default=[]) | map('default', [], true))) }}
+
+- name: "cis waf : render the payload"
   ansible.builtin.set_fact:
     waf_payload: "{{ lookup('ansible.builtin.template', cis_waf_payload_template) | from_json }}"
 
 - name: "cis waf : payload to apply"
   ansible.builtin.debug:
     msg: "{{ waf_payload }}"
+
+# A phase is only written when the rules CIS holds differ from the payload. The comparison
+# uses only the fields we send (cis_waf_rule_fields), so CIS-added fields such as
+# last_updated / ref / version do not count as a difference. If CIS ever returns a rule in a
+# shape that never matches, the phase is simply written each run (safe, but not free).
+- name: "cis waf : phases that differ from CIS"
+  ansible.builtin.set_fact:
+    waf_changed_phases: >-
+      {%- set changed = [] -%}
+      {%- for phase, body in waf_payload.items() -%}
+        {%- set current = [] -%}
+        {%- for rule in waf_existing_rules[phase] -%}
+          {%- set _ = current.append(rule | dict2items | selectattr('key', 'in', cis_waf_rule_fields) | list | items2dict) -%}
+        {%- endfor -%}
+        {%- if (current | to_json(sort_keys=True)) != (body.rules | to_json(sort_keys=True)) -%}
+          {%- set _ = changed.append(phase) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ changed | to_json }}
+
+- name: "cis waf : change summary"
+  ansible.builtin.debug:
+    msg: >-
+      {% for phase in waf_payload %}{{ phase }}:
+      {{ 'differs, will be updated' if phase in waf_changed_phases else 'already up to date, no CIS write' }}{{ '; ' if not loop.last }}{% endfor %}
 
 # ---------------------------------------------------------------- apply
 - name: "cis waf : apply"
@@ -102,7 +129,7 @@
       X-Auth-User-Token: "{{ _cis_waf_token.stdout }}"
     body_format: json
     body: "{{ item.value }}"
-  loop: "{{ waf_payload | dict2items }}"
+  loop: "{{ waf_payload | dict2items | selectattr('key', 'in', waf_changed_phases) | list }}"
   loop_control:
     label: "{{ item.key }}"
   register: _cis_waf_put
@@ -125,11 +152,12 @@
     label: "{{ item.item.key }}"
 
 # ---------------------------------------------------------------- verify
+# Phases that were written: CIS's response. Phases that were already up to date: what we read.
 - name: "cis waf : rules as stored by CIS"
   ansible.builtin.set_fact:
     waf_applied_rules: >-
-      {{ dict(_cis_waf_put.results | map(attribute='item.key')
-         | zip(_cis_waf_put.results | map(attribute='json.result.rules'))) }}
+      {{ waf_existing_rules | combine(dict(_cis_waf_put.results | map(attribute='item.key')
+         | zip(_cis_waf_put.results | map(attribute='json.result.rules')))) }}
 
 - name: "cis waf : check the OWASP anomaly rule is enabled with the threshold"
   when: "'http_request_firewall_managed' in waf_applied_rules"
@@ -159,8 +187,22 @@
 # ---------------------------------------------------------------- Tor: Onion Routing off
 # Tor mandate, second half. Only a warning when it fails, because the setting may not be
 # reachable through the API; then turn it off in CIS: Reliability > Routing.
-- name: "cis waf : turn Onion Routing off"
+# Read first, so nothing is written when it is already off.
+- name: "cis waf : read Onion Routing"
   when: cis_waf | bool and cis_block_tor | bool
+  ansible.builtin.uri:
+    url: "{{ cis_zone_api_url }}/settings/opportunistic_onion"
+    headers:
+      X-Auth-User-Token: "{{ _cis_waf_token.stdout }}"
+    status_code: [200, 400, 403, 404]
+  register: _cis_onion_current
+  failed_when: false
+  no_log: true
+
+- name: "cis waf : turn Onion Routing off"
+  when:
+    - cis_waf | bool and cis_block_tor | bool
+    - _cis_onion_current.status | default(0) != 200 or (_cis_onion_current.json.result.value | default('')) != 'off'
   ansible.builtin.uri:
     url: "{{ cis_zone_api_url }}/settings/opportunistic_onion"
     method: PATCH
@@ -177,5 +219,7 @@
   when: cis_waf | bool and cis_block_tor | bool
   ansible.builtin.debug:
     msg: >-
-      {{ 'Onion Routing is off.' if _cis_onion.status == 200
-         else 'WARNING: could not turn Onion Routing off (HTTP ' ~ _cis_onion.status ~ '). Turn it off in CIS: Reliability > Routing.' }}
+      {% if _cis_onion is skipped %}Onion Routing is already off, no CIS write.
+      {% elif _cis_onion.status == 200 %}Onion Routing is off.
+      {% else %}WARNING: could not turn Onion Routing off (HTTP {{ _cis_onion.status }}). Turn it off in CIS: Reliability > Routing.
+      {% endif %}
