@@ -28,9 +28,10 @@ CORE_V1_RESOURCE_LIST = {
     "apiVersion": "v1",
     "groupVersion": "v1",
     "resources": [
+        {"name": "namespaces", "singularName": "namespace", "namespaced": False, "kind": "Namespace", "verbs": ["get", "list"]},
         {"name": "serviceaccounts", "singularName": "serviceaccount", "namespaced": True, "kind": "ServiceAccount", "verbs": ["delete", "get", "list"]},
         {"name": "configmaps", "singularName": "configmap", "namespaced": True, "kind": "ConfigMap", "verbs": ["delete", "get", "list"]},
-        {"name": "secrets", "singularName": "secret", "namespaced": True, "kind": "Secret", "verbs": ["delete", "get", "list"]},
+        {"name": "secrets", "singularName": "secret", "namespaced": True, "kind": "Secret", "verbs": ["delete", "get", "list", "patch"]},
     ],
 }
 
@@ -122,6 +123,7 @@ class WorkloadsMixin:
 
     def _init_workloads(self):
         """Initialise the workload resource stores. Called by FakeKubernetesServer.__init__."""
+        self._namespaces: dict[str, dict] = {}
         self._service_accounts: dict[tuple, dict] = {}
         self._configmaps: dict[tuple, dict] = {}
         self._secrets: dict[tuple, dict] = {}
@@ -129,6 +131,14 @@ class WorkloadsMixin:
     # ------------------------------------------------------------------
     # Developer-facing API
     # ------------------------------------------------------------------
+
+    def add_namespace(self, name: str):
+        """Register a Namespace in the fake server."""
+        self._namespaces[name] = {
+            "apiVersion": "v1",
+            "kind": "Namespace",
+            "metadata": {"name": name},
+        }
 
     def add_service_account(self, namespace: str, name: str):
         """Register a ServiceAccount in the fake server.
@@ -162,6 +172,34 @@ class WorkloadsMixin:
     # ------------------------------------------------------------------
     # Internal routing helpers (called by _Handler)
     # ------------------------------------------------------------------
+
+    def _handle_core_cluster_get(self, resource: str) -> tuple:
+        """Handle a cluster-scoped core v1 list request."""
+        if resource != "namespaces":
+            return 404, {"kind": "Status", "status": "Failure", "reason": "NotFound", "code": 404}
+
+        return 200, {
+            "apiVersion": "v1",
+            "kind": "NamespaceList",
+            "metadata": {},
+            "items": list(self._namespaces.values()),
+        }
+
+    def _handle_core_patch(self, ns: str, resource: str, name: str, body: dict) -> tuple:
+        """Handle a merge patch to a core v1 Secret."""
+        if resource != "secrets":
+            return 404, {"kind": "Status", "status": "Failure", "reason": "NotFound", "code": 404}
+
+        secret = self._secrets.get((ns, name))
+        if secret is None:
+            return 404, {"kind": "Status", "status": "Failure", "reason": "NotFound", "code": 404}
+
+        import base64
+
+        data = secret.setdefault("data", {})
+        data.update(body.get("data", {}))
+        data.update({key: base64.b64encode(str(value).encode()).decode() for key, value in body.get("stringData", {}).items()})
+        return 200, secret
 
     def _handle_core_get(self, ns: str, resource: str, name: str | None) -> tuple:
         """Handle a GET for a core v1 namespaced resource.

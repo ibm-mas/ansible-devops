@@ -139,6 +139,13 @@ class _Handler(BaseHTTPRequestHandler):
         srv = self._srv()
         parts = path.lstrip("/").split("/")
 
+        # /api/v1/namespaces/{ns}/{resource}/{name} — core group only
+        if len(parts) >= 6 and parts[0] == "api" and parts[1] == "v1" and parts[2] == "namespaces":
+            ns, resource, name = parts[3], parts[4], parts[5]
+            status, response = srv._handle_core_patch(ns, resource, name, body)
+            self._send_json(status, response)
+            return
+
         # /apis/{group}/{version}/namespaces/{ns}/{resource}/{name}
         if len(parts) >= 7 and parts[0] == "apis" and parts[3] == "namespaces":
             ns, resource, name = parts[4], parts[5], parts[6]
@@ -157,6 +164,12 @@ class _Handler(BaseHTTPRequestHandler):
     def _route_resource_get(self, path: str):
         srv = self._srv()
         parts = path.lstrip("/").split("/")
+
+        # /api/v1/namespaces — cluster-scoped Namespace list
+        if len(parts) == 3 and parts[0] == "api" and parts[1] == "v1" and parts[2] == "namespaces":
+            status, body = srv._handle_core_cluster_get("namespaces")
+            self._send_json(status, body)
+            return
 
         # /api/v1/namespaces/{ns}/{resource}[/{name}]  — core group only
         if len(parts) >= 5 and parts[0] == "api" and parts[1] == "v1" and parts[2] == "namespaces":
