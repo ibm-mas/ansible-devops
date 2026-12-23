@@ -18,6 +18,7 @@ This role installs Maximo Application Suite. It internally resolves the namespac
 | [`mas_manual_cert_mgmt`](#mas_manual_cert_mgmt) | No | `false` |
 | [`mas_routing_mode`](#mas_routing_mode) | No | None |
 | [`mas_manual_route_mgmt`](#mas_manual_route_mgmt) | No | `false` |
+| [`mas_use_service_mesh`](#mas_use_service_mesh) | No | `false` |
 | [`mas_trust_default_cas`](#mas_trust_default_cas) | No | None |
 | [`mas_pod_templates_dir`](#mas_pod_templates_dir) | No | None |
 | [`mas_cluster_issuer`](#mas_cluster_issuer) | Conditional | None |
@@ -158,7 +159,21 @@ Enables manual route management, disabling automatic route creation and manageme
 - Environment Variable: `MAS_MANUAL_ROUTE_MGMT`
 - Default: `false`
 
-Set to `true` only when alternative routing is required — you must then manually create and manage all routes required by MAS yourself.
+Set to `true` only when alternative routing is required — you must then manually create and manage all routes required by MAS yourself. When enabled, MAS does not create any Routes; instead it creates a `routeref-*` ConfigMap in the namespace of each MAS application holding the definition of every Route it would have created.
+
+This must be set to `true` when [Service Mesh](#mas_use_service_mesh) is used to provide ingress to MAS. It is not set automatically by `mas_use_service_mesh` when running this role directly.
+
+#### mas_use_service_mesh
+
+Prepares the MAS core namespace for use with [Red Hat OpenShift Service Mesh](https://docs.redhat.com/en/documentation/red_hat_openshift_service_mesh).
+
+- **Optional**
+- Environment Variable: `MAS_USE_SERVICE_MESH`
+- Default: `false`
+
+When `true`, the `mas-{mas_instance_id}-core` namespace is labelled `istio-injection=enabled` so the MAS pods get an Istio sidecar, and an `allow-all-egress` NetworkPolicy is applied to the namespace so that the sidecars can reach `istiod` to obtain their certificates. When `false` the namespace is labelled `istio-injection=disabled`.
+
+Service Mesh itself must already be installed (see the `servicemesh` role) and is only supported with MAS 9.2 and later. This variable does not enable manual route management, so also set `mas_manual_route_mgmt` to `true`, then use the `servicemesh_domain_config` role after the installation to route external traffic to MAS. Use the same value when installing MAS applications with the `suite_app_install` role.
 
 #### mas_trust_default_cas
 
