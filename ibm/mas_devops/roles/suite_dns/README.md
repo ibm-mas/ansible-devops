@@ -384,6 +384,55 @@ Controls Web Application Firewall (WAF) configuration for CIS.
 
 When `true`, the WAF is configured with rules specifically tuned to protect MAS while allowing required application functionality; when `false`, the WAF is not configured (less security protection). Set to `false` only if WAF causes issues or conflicts with other security tools. Typically used in conjunction with `cis_enhanced_security` and `cis_proxy`.
 
+#### cis_waf_paranoia_level
+OWASP paranoia level applied to the `CIS OWASP Core Ruleset`.
+
+- **Optional**
+- Environment Variable: `CIS_WAF_PARANOIA_LEVEL`
+- Default: `PL1`
+
+**Valid values**: `PL1`, `PL2`, `PL3`, `PL4`. Categories above the selected level are disabled in the managed ruleset payload.
+
+#### cis_waf_score_threshold
+OWASP anomaly score threshold (applied to the rule `cis_waf_owasp_anomaly_rule_id`). Requests scoring at or above this value are blocked.
+
+- **Optional**
+- Environment Variable: `CIS_WAF_SCORE_THRESHOLD`
+- Default: `60`
+
+#### cis_waf_owasp_anomaly_rule_id
+The OWASP anomaly-score rule that carries the threshold. It is explicitly **enabled** in the payload and verified after it is applied.
+
+- **Optional**
+- Environment Variable: `CIS_WAF_OWASP_ANOMALY_RULE_ID`
+- Default: `6179ae15870a4bb7b2d480d4843b323c`
+
+#### cis_waf_payload_template
+Template that renders the **whole WAF configuration as one JSON document**: `{"http_request_firewall_managed": {"rules": [...]}, "http_request_firewall_custom": {"rules": [...]}}`. The default is `templates/cis/waf_payload.json.j2`; point this at another template, or at an exported JSON file of the same shape, to apply a different configuration. The complete JSON is printed in the run log before it is applied. CIS has one endpoint per phase, so each key is sent with its own `PUT`, and **only when it differs from what CIS already holds** (so an unchanged zone gets no writes).
+
+The default template sets the OWASP paranoia level, the anomaly threshold and the anomaly rule (variables above), and disables the rules in `vars/managed_ruleset_rules_to_disable.yml`. Other rules already in the managed entrypoint (for example `skip` bypass rules) are kept ahead of the two ruleset rules. Overrides already on the CIS Managed / OWASP rulesets are **merged**: only the entries we set (the disable list, the anomaly rule, the `paranoia-level-*` categories) are overwritten.
+
+- **Optional**
+- Environment Variable: `CIS_WAF_PAYLOAD_TEMPLATE`
+- Default: `cis/waf_payload.json.j2`
+
+#### Custom WAF rules (`vars/custom_waf_rules.yml`)
+Custom WAF rules are declared as data in `vars/custom_waf_rules.yml`. **To add a rule, append an entry** with `description`, `action`, `expression` and optionally `enabled`, `action_parameters` and `logging`; no task or template changes are needed. Currently declared: Tor block (`(ip.src.continent eq "T1")`), `Bypass WAF for Upload Report Request` and `Bypass WAF for Assist` (both `skip` rules for the WAF, scoped to the CIS zone domain).
+
+- The first declared rule (the Tor block) is always the first rule in the zone. Declared rules that do not exist yet are added right after it. Declared rules that already exist stay where they are and are updated in place, so several instances on one zone never reorder each other.
+- Rules that are not declared here (the IP allowlist rules of any instance, hand-made rules) are kept untouched, with the same ID and position. Nothing is deleted.
+- These are zone-level rules: every MAS instance on the zone renders the same ones, so the first instance creates them and the others find them unchanged. They are scoped with the CIS zone domain (`_cis_domain_name`), never an instance domain.
+- An existing rule with the same description or the same expression is replaced by the declared one and keeps its id, so rules created in the console are taken over and not duplicated.
+- Removing an entry does not delete the rule from CIS.
+- `cis_waf` must be true.
+
+#### cis_block_tor
+Turns Onion Routing off (CIS: Reliability > Routing) and keeps the Tor rule in `vars/custom_waf_rules.yml` enabled. When `false`, the Tor rule is written as disabled and Onion Routing is not touched.
+
+- **Optional**
+- Environment Variable: `CIS_BLOCK_TOR`
+- Default: `true`
+
 #### cis_proxy
 
 Controls whether DNS entries use CIS proxy mode (traffic routed through CIS).

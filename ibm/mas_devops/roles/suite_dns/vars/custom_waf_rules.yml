@@ -1,0 +1,35 @@
+---
+# Custom WAF rules applied to the CIS zone. To add a rule, append an entry below.
+# Fields: description, action, expression, and optionally enabled, action_parameters, logging.
+
+cis_custom_waf_rules:
+
+  # Keep first. CIS_BLOCK_TOR=false leaves the rule disabled.
+  - description: mas-block-tor-traffic
+    action: block
+    expression: '(ip.src.continent eq "T1")'
+    enabled: "{{ cis_block_tor }}"
+
+  - description: Bypass WAF for Upload Report Request
+    action: skip
+    action_parameters:
+      products: [waf]
+    logging:
+      enabled: true
+    expression: >-
+      (http.request.uri.path contains "maximo/webclient/utility/uploadfile.jsp"
+      or http.request.uri.path contains "maximo/webclient/utility/uploadattachment.jsp")
+      and http.host contains "main.manage"
+      and http.host contains "{{ _cis_domain_name }}"
+
+  - description: Bypass WAF for Assist
+    action: skip
+    action_parameters:
+      products: [waf]
+    logging:
+      enabled: true
+    expression: >-
+      (http.request.uri.path contains "/api/document/collections" and http.host contains "main.assist" and http.host contains "{{ _cis_domain_name }}")
+      or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/knowledge" and http.request.method eq "PUT" and http.host contains ".assist.")
+      or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/AImodels" and http.request.method eq "PUT" and http.host contains ".assist.")
+      or (http.request.uri.path contains "/diagnosis" and http.request.uri.path contains "/flows" and http.request.method eq "PUT" and http.host contains ".assist.")

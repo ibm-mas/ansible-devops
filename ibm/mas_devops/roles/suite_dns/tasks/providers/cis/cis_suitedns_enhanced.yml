@@ -163,15 +163,6 @@
             - _cis_rule_id | trim | length == 0
             - not (_cis_entrypoint_check_result.stdout | from_json).success
 
-        - name: "cis: deploy and enable WAF managed rulesets"
-          ansible.builtin.include_tasks: tasks/providers/cis/cis_deploy_managed_ruleset.yml
-          loop:
-            - name: "CIS Managed Ruleset"
-            - name: "CIS OWASP Core Ruleset"
-
-        - ansible.builtin.include_tasks: tasks/providers/cis/cis_managed_ruleset.yml
-          loop: "{{ managed_ruleset_rules_to_disable }}"
-
     - ansible.builtin.include_tasks: tasks/providers/cis/cis_domain_setting.yml
 
     - name: "cis : ip-allowlist — mas version check"
@@ -200,6 +191,13 @@
       vars:
         instance_id: "{{ aiservice_instance_id }}"
         domain: "{{ aiservice_domain }}"
+
+    # Runs after the allowlist so the declared custom rules stay ahead of the allowlist rule.
+    - name: "cis : configure WAF (single payload)"
+      when: (error_output.rc != 0) or (cis_waf | bool)
+      ansible.builtin.include_tasks: tasks/providers/cis/cis_waf.yml
+      vars:
+        waf_managed_supported: "{{ error_output.rc != 0 }}"
 
     # Raised whether or not status reporting is active, so a failed CIS call always fails the job.
     - name: "cis : raise captured soft failure"

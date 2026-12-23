@@ -1,0 +1,211 @@
+---
+# Builds all CIS WAF configuration as one JSON payload (templates/cis/waf_payload.json.j2),
+# PUTs each phase that differs from CIS, then verifies what CIS stored.
+# Inputs: waf_managed_supported (non-legacy zones), cis_waf (custom rules).
+
+- name: "cis waf : inputs"
+  ansible.builtin.include_vars: "{{ item }}"
+  loop:
+    - vars/managed_ruleset_rules_to_disable.yml
+    - vars/custom_waf_rules.yml
+
+- name: "cis waf : phases to configure"
+  ansible.builtin.set_fact:
+    waf_phases: >-
+      {{ (['http_request_firewall_managed'] if waf_managed_supported | bool else [])
+         + (['http_request_firewall_custom'] if cis_waf | bool else []) }}
+
+- name: "cis waf : get IAM token"
+  ansible.builtin.shell: |
+    ibmcloud iam oauth-tokens --output json | jq -r '.iam_token'
+  register: _cis_waf_token
+  changed_when: false
+  no_log: true
+
+- name: "cis waf : managed ruleset ids by name"
+  when: waf_managed_supported | bool
+  ansible.builtin.shell: |
+    ibmcloud cis managed-waf rulesets {{ _cis_domain_id }} \
+    -i "{{ cis_service_name }}" --output json | jq -c '[.[] | {key: .name, value: .id}] | from_entries'
+  register: _cis_waf_ruleset_ids
+  changed_when: false
+
+- name: "cis waf : rule ids in each managed ruleset"
+  when: waf_managed_supported | bool and (_cis_waf_ruleset_ids.stdout | from_json).get(item, '') | length > 0
+  ansible.builtin.shell: |
+    ibmcloud cis managed-waf ruleset {{ _cis_domain_id }} {{ (_cis_waf_ruleset_ids.stdout | from_json).get(item, '') }} \
+    -i "{{ cis_service_name }}" --output json | jq -c '[(.rules // [])[].id]'
+  loop: ["CIS Managed Ruleset", "CIS OWASP Core Ruleset"]
+  register: _cis_waf_rule_ids
+  changed_when: false
+
+- name: "cis waf : managed facts for the template"
+  when: waf_managed_supported | bool
+  ansible.builtin.set_fact:
+    waf_managed_ruleset_id: "{{ (_cis_waf_ruleset_ids.stdout | from_json).get('CIS Managed Ruleset', '') }}"
+    waf_owasp_ruleset_id: "{{ (_cis_waf_ruleset_ids.stdout | from_json).get('CIS OWASP Core Ruleset', '') }}"
+    waf_managed_rule_ids: "{{ _cis_waf_rule_ids.results[0].stdout | default('[]') | from_json }}"
+    waf_owasp_rule_ids: "{{ _cis_waf_rule_ids.results[1].stdout | default('[]') | from_json }}"
+
+- name: "cis waf : check the managed inputs"
+  when: waf_managed_supported | bool
+  ansible.builtin.assert:
+    that:
+      - waf_managed_ruleset_id | length > 0
+      - waf_owasp_ruleset_id | length > 0
+      - cis_waf_owasp_anomaly_rule_id in waf_owasp_rule_ids
+      - cis_waf_paranoia_level in ['PL1', 'PL2', 'PL3', 'PL4']
+    fail_msg: >-
+      Cannot configure the managed rulesets. Rulesets found: {{ _cis_waf_ruleset_ids.stdout }};
+      anomaly rule {{ cis_waf_owasp_anomaly_rule_id }} must exist in the OWASP ruleset;
+      cis_waf_paranoia_level must be PL1-PL4 (got {{ cis_waf_paranoia_level }}).
+    quiet: true
+
+- name: "cis waf : read current rules"
+  ansible.builtin.uri:
+    url: "{{ cis_zone_api_url }}/rulesets/phases/{{ item }}/entrypoint"
+    headers:
+      X-Auth-User-Token: "{{ _cis_waf_token.stdout }}"
+    status_code: [200, 404]   # 404 = nothing configured yet
+  loop: "{{ waf_phases }}"
+  register: _cis_waf_current
+  no_log: true
+
+- name: "cis waf : current rules per phase"
+  ansible.builtin.set_fact:
+    waf_existing_rules: >-
+      {{ dict(waf_phases | zip(_cis_waf_current.results
+         | map(attribute='json.result.rules', default=[]) | map('default', [], true))) }}
+
+- name: "cis waf : render the payload"
+  ansible.builtin.set_fact:
+    waf_payload: "{{ lookup('ansible.builtin.template', cis_waf_payload_template) | from_json }}"
+
+- name: "cis waf : payload to apply"
+  ansible.builtin.debug:
+    msg: "{{ waf_payload }}"
+
+# Compares only the fields we send, so CIS-added fields (last_updated, ref, ...) do not count.
+- name: "cis waf : phases that differ from CIS"
+  ansible.builtin.set_fact:
+    waf_changed_phases: >-
+      {%- set changed = [] -%}
+      {%- for phase, body in waf_payload.items() -%}
+        {%- set current = [] -%}
+        {%- for rule in waf_existing_rules[phase] -%}
+          {%- set _ = current.append(rule | dict2items | selectattr('key', 'in', cis_waf_rule_fields) | list | items2dict) -%}
+        {%- endfor -%}
+        {%- if (current | to_json(sort_keys=True)) != (body.rules | to_json(sort_keys=True)) -%}
+          {%- set _ = changed.append(phase) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ changed | to_json }}
+
+- name: "cis waf : change summary"
+  ansible.builtin.debug:
+    msg: >-
+      {% for phase in waf_payload %}{{ phase }}:
+      {{ 'differs, will be updated' if phase in waf_changed_phases else 'already up to date, no CIS write' }}{{ '; ' if not loop.last }}{% endfor %}
+
+- name: "cis waf : apply"
+  ansible.builtin.uri:
+    url: "{{ cis_zone_api_url }}/rulesets/phases/{{ item.key }}/entrypoint"
+    method: PUT
+    headers:
+      X-Auth-User-Token: "{{ _cis_waf_token.stdout }}"
+    body_format: json
+    body: "{{ item.value }}"
+  loop: "{{ waf_payload | dict2items | selectattr('key', 'in', waf_changed_phases) | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _cis_waf_put
+  # retry only throttling / server errors
+  retries: 5
+  delay: 30
+  until: _cis_waf_put.status not in [429, 500, 502, 503, 504]
+  failed_when: false
+  no_log: true
+
+- name: "cis waf : fail unless CIS accepted every phase"
+  ansible.builtin.assert:
+    that:
+      - item.status in [200, 201]
+      - item.json.success | default(false)
+    fail_msg: "CIS rejected the {{ item.item.key }} rules: HTTP {{ item.status }} {{ item.json.errors | default([]) | to_json }}"
+    quiet: true
+  loop: "{{ _cis_waf_put.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+
+- name: "cis waf : rules as stored by CIS"
+  ansible.builtin.set_fact:
+    waf_applied_rules: >-
+      {{ waf_existing_rules | combine(dict(_cis_waf_put.results | map(attribute='item.key')
+         | zip(_cis_waf_put.results | map(attribute='json.result.rules')))) }}
+
+- name: "cis waf : check the OWASP anomaly rule is enabled with the threshold"
+  when: "'http_request_firewall_managed' in waf_applied_rules"
+  vars:
+    _anomaly_rule: >-
+      {{ waf_applied_rules['http_request_firewall_managed']
+         | map(attribute='action_parameters.overrides.rules', default=[]) | flatten
+         | selectattr('id', 'equalto', cis_waf_owasp_anomaly_rule_id) | first | default({}) }}
+  ansible.builtin.assert:
+    that:
+      - _anomaly_rule.enabled | default(false)
+      - _anomaly_rule.score_threshold | default(0) | int == cis_waf_score_threshold | int
+    fail_msg: "Rule {{ cis_waf_owasp_anomaly_rule_id }} is not enabled with score_threshold {{ cis_waf_score_threshold }}: {{ _anomaly_rule }}"
+    success_msg: "OWASP {{ cis_waf_paranoia_level }}: rule {{ cis_waf_owasp_anomaly_rule_id }} enabled, score_threshold {{ cis_waf_score_threshold }}"
+
+- name: "cis waf : check the custom rules are in place"
+  when: "'http_request_firewall_custom' in waf_applied_rules"
+  vars:
+    _stored: "{{ waf_applied_rules['http_request_firewall_custom'] }}"
+    _stored_by_desc: "{{ dict(_stored | map(attribute='description') | zip(_stored | map(attribute='enabled'))) }}"
+  ansible.builtin.assert:
+    that:
+      # the Tor rule is the first rule in the zone
+      - _stored[0].description == cis_custom_waf_rules[0].description
+      # every declared rule exists with the declared enabled flag
+      - cis_custom_waf_rules | map(attribute='description') | select('in', _stored_by_desc) | list | length == cis_custom_waf_rules | length
+      - cis_custom_waf_rules | selectattr('enabled', 'defined') | map(attribute='description') | map('extract', _stored_by_desc) | map('bool') | list
+        == cis_custom_waf_rules | selectattr('enabled', 'defined') | map(attribute='enabled') | map('bool') | list
+    fail_msg: "CIS does not hold the declared custom rules as expected. First rule: {{ _stored[0].description }}; rules: {{ _stored | map(attribute='description') | list }}"
+    success_msg: "Custom WAF rules in place; first rule: {{ _stored[0].description }}"
+
+# Only a warning on failure: if the API cannot set it, turn it off in CIS under Reliability > Routing.
+- name: "cis waf : read Onion Routing"
+  when: cis_waf | bool and cis_block_tor | bool
+  ansible.builtin.uri:
+    url: "{{ cis_zone_api_url }}/settings/opportunistic_onion"
+    headers:
+      X-Auth-User-Token: "{{ _cis_waf_token.stdout }}"
+    status_code: [200, 400, 403, 404]
+  register: _cis_onion_current
+  failed_when: false
+  no_log: true
+
+- name: "cis waf : turn Onion Routing off"
+  when:
+    - cis_waf | bool and cis_block_tor | bool
+    - _cis_onion_current.status | default(0) != 200 or (_cis_onion_current.json.result.value | default('')) != 'off'
+  ansible.builtin.uri:
+    url: "{{ cis_zone_api_url }}/settings/opportunistic_onion"
+    method: PATCH
+    headers:
+      X-Auth-User-Token: "{{ _cis_waf_token.stdout }}"
+    body_format: json
+    body:
+      value: "off"
+  register: _cis_onion
+  failed_when: false
+  no_log: true
+
+- name: "cis waf : Onion Routing result"
+  when: cis_waf | bool and cis_block_tor | bool
+  ansible.builtin.debug:
+    msg: >-
+      {% if _cis_onion is skipped %}Onion Routing is already off, no CIS write.
+      {% elif _cis_onion.status == 200 %}Onion Routing is off.
+      {% else %}WARNING: could not turn Onion Routing off (HTTP {{ _cis_onion.status }}). Turn it off in CIS: Reliability > Routing.
+      {% endif %}
