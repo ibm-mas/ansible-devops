@@ -97,6 +97,8 @@ OpenShift version to install — a specific version (e.g. `4.22`, `4.22.2`), the
 
 The version must be compatible with MAS and available from the provider.
 
+When `INSTALL_SERVICE_MESH=true`, `rotate` only selects versions that support Service Mesh (4.20 and later), and an explicit version below `servicemesh_min_ocp_version` (default `4.20`, environment variable `SERVICEMESH_MIN_OCP_VERSION`) is rejected.
+
 !!! warning
     For ROKS (`cluster_type=roks`), the version **must** append the `_openshift` suffix — for example `4.22_openshift` or `4.22.13_openshift`.
 
