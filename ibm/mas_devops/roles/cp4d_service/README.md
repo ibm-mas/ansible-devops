@@ -5,6 +5,7 @@ Install or upgrade a chosen Cloud Pak for Data service. Currently supported Clou
 - 5.2.0 (services installed via OLM)
 - 5.3.1 (services installed via Helm)
 - 5.4.0 (services installed via Helm)
+- 5.4.10 (services installed via Helm)
 
 The role automatically installs the CPD service operator channel and custom resource version associated with the chosen Cloud Pak for Data release version. For more information about the specific CPD service channels and versions associated with a particular Cloud Pak for Data release, refer to the [olm-utils configuration](https://github.ibm.com/PrivateCloud/olm-utils/tree/master/ansible-play/config-vars).
 
@@ -237,7 +238,7 @@ Name of the CPD service to install — valid values are `wsl` (Watson Studio), `
 
 #### cpd_product_version
 
-The Cloud Pak for Data release version (also known as the operand version) of the service to install — valid values are `5.2.0`, `5.3.1`, and `5.4.0`.
+The Cloud Pak for Data release version (also known as the operand version) of the service to install — valid values are `5.2.0`, `5.3.1`, `5.4.0`, and `5.4.10`.
 
 - **Required**
 - Environment Variable: `CPD_PRODUCT_VERSION`

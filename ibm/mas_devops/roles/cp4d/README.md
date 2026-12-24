@@ -24,6 +24,7 @@ Currently supported Cloud Pak for Data release versions are:
 - 5.2.0 (installed via OLM)
 - 5.3.1 (platform installed via OLM, services installed via Helm)
 - 5.4.0 (installed via Helm)
+- 5.4.10 (installed via Helm)
 
 !!! tip
     For more information about CPD versioning, see [IBM Cloud Pak for data Operator and operand versions](https://www.ibm.com/docs/en/software-hub/5.2.x?topic=planning-operator-operand-versions)
@@ -37,6 +38,7 @@ The role will automatically install or upgrade (if targeted to an existing CPD d
 - Cloud Pak for Data release version `5.2.0` installs Zen/Control Plane version `6.2.0`
 - Cloud Pak for Data release version `5.3.1` installs Zen/Control Plane version `6.4.0`
 - Cloud Pak for Data release version `5.4.0` installs Zen/Control Plane version `6.10.0`
+- Cloud Pak for Data release version `5.4.10` installs Zen/Control Plane version `6.10.10`
 
 !!! tip
     For more information about IBM Cloud Pak for Data upgrade process, refer to the [Cloud Pak for Data official documentation](https://www.ibm.com/docs/en/cloud-paks/cp-data/4.8.x?topic=upgrading).
@@ -118,7 +120,7 @@ The storage class variables are resolved in this order: explicit variable → st
 
 #### cpd_product_version
 
-Cloud Pak for Data release version to install — `5.2.0` (OLM), `5.3.1` (platform via OLM, services via Helm), or `5.4.0` (Helm). The version determines the Zen/Control Plane version and the features and compatibility requirements.
+Cloud Pak for Data release version to install — `5.2.0` (OLM), `5.3.1` (platform via OLM, services via Helm), `5.4.0` (Helm), or `5.4.10` (Helm). The version determines the Zen/Control Plane version and the features and compatibility requirements.
 
 - **Optional**
 - Environment Variable: `CPD_PRODUCT_VERSION`
