@@ -232,10 +232,22 @@
   failed_when: false
 
 # Step 1c: Uninstall any failed/partial Helm releases from previous upgrade attempts
-# so that the install-component loop can start fresh with `helm upgrade -i`
+# so that the install-component loop can start fresh with `helm upgrade -i`.
+# Only releases in a failed/pending/unknown state are removed. Healthy ("deployed") releases
+# are left in place so that re-running the role, or upgrading, never uninstalls a working
+# platform (uninstalling cpd-platform/zen would delete the Ibmcpd/ZenService CRs).
+- name: "List Helm releases in {{ cpd_operators_namespace }}"
+  command: helm list -n {{ cpd_operators_namespace }} --all --output json
+  register: cpd_helm_releases
+  failed_when: false
+  changed_when: false
+
 - name: "Uninstall failed Helm releases from previous upgrade attempts"
   command: helm uninstall {{ item }} -n {{ cpd_operators_namespace }}
-  loop: "{{ cpd_platform_components | selectattr('helm_chart_name', 'ne', '') | map(attribute='helm_chart_name') | list }}"
+  vars:
+    cpd_helm_chart_names: "{{ cpd_platform_components | selectattr('helm_chart_name', 'ne', '') | map(attribute='helm_chart_name') | list }}"
+    cpd_helm_broken_statuses: ['failed', 'pending-install', 'pending-upgrade', 'pending-rollback', 'unknown']
+  loop: "{{ cpd_helm_releases.stdout | default('[]', true) | from_json | selectattr('status', 'in', cpd_helm_broken_statuses) | map(attribute='name') | select('in', cpd_helm_chart_names) | list }}"
   failed_when: false
   changed_when: false
 
