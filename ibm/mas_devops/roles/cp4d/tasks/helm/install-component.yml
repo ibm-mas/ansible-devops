@@ -304,6 +304,26 @@
   register: ns_chart_manifests
   changed_when: false
 
+# Only delete existing Deployments when the release is not already deployed (OLM -> Helm migration,
+# fresh install, or a broken release). On a re-run of a healthy release, kubernetes.core.helm skips
+# the upgrade when chart version and values are unchanged, so deleted Deployments would never be recreated.
+- name: "Check existing Helm release state for {{ comp_name }}"
+  when:
+    - comp_chart_name is defined and comp_chart_name != ""
+  command: >
+    helm status {{ comp_name | replace('_', '-') }}
+    --namespace {{ comp_namespace }}
+    --output json
+  register: _helm_release_status
+  changed_when: false
+  failed_when: false
+
+- name: "Set release deployed fact for {{ comp_name }}"
+  when:
+    - comp_chart_name is defined and comp_chart_name != ""
+  set_fact:
+    _release_deployed: "{{ _helm_release_status.rc == 0 and (_helm_release_status.stdout | from_json).info.status == 'deployed' }}"
+
 # Deployments cannot be adopted via metadata-only patch: their spec may differ between the
 # OLM-created version and the new Helm chart (e.g. conflicting value/valueFrom on env vars),
 # causing Kubernetes to reject the strategic merge patch that Helm issues during install.
@@ -313,6 +333,7 @@
     - not cpd_helm_airgap
     - comp_chart_name is defined and comp_chart_name != ""
     - item.kind == 'Deployment'
+    - not _release_deployed
   kubernetes.core.k8s:
     state: absent
     api_version: "{{ item.apiVersion }}"
@@ -379,6 +400,7 @@
     - cpd_helm_airgap
     - comp_chart_name is defined and comp_chart_name != ""
     - item.kind == 'Deployment'
+    - not _release_deployed
   kubernetes.core.k8s:
     state: absent
     api_version: "{{ item.apiVersion }}"

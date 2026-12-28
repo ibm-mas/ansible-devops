@@ -236,8 +236,9 @@
 # Only releases in a failed/pending/unknown state are removed. Healthy ("deployed") releases
 # are left in place so that re-running the role, or upgrading, never uninstalls a working
 # platform (uninstalling cpd-platform/zen would delete the Ibmcpd/ZenService CRs).
-- name: "List Helm releases in {{ cpd_operators_namespace }}"
-  command: helm list -n {{ cpd_operators_namespace }} --all --output json
+# --failed --pending works on both Helm 3 and Helm 4 (Helm 4 removed --all and lists every status by default).
+- name: "List failed/pending Helm releases in {{ cpd_operators_namespace }}"
+  command: helm list -n {{ cpd_operators_namespace }} --failed --pending --output json
   register: cpd_helm_releases
   failed_when: false
   changed_when: false
