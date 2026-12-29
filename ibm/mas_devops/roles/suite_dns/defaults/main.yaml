@@ -78,6 +78,21 @@ cis_proxy: "{{ lookup('env', 'CIS_PROXY') | default(false, true) }}"
 cis_service_name: "{{ lookup('env', 'CIS_SERVICE_NAME')}}"
 cis_allowed_ips: "{{ lookup('env', 'CIS_ALLOWED_IPS') | default('', true) }}"
 
+# OWASP paranoia level (PL1-PL4) and anomaly score threshold for the "CIS OWASP Core Ruleset"
+cis_waf_paranoia_level: "{{ lookup('env', 'CIS_WAF_PARANOIA_LEVEL') | default('PL1', true) | upper }}"
+cis_waf_score_threshold: "{{ lookup('env', 'CIS_WAF_SCORE_THRESHOLD') | default('60', true) | int }}"
+cis_waf_owasp_anomaly_rule_id: "{{ lookup('env', 'CIS_WAF_OWASP_ANOMALY_RULE_ID') | default('6179ae15870a4bb7b2d480d4843b323c', true) }}"
+# Rule fields sent to CIS and compared with what CIS holds
+cis_waf_rule_fields: [id, action, action_parameters, expression, description, enabled, logging]
+# Template rendered to the single WAF payload; can be replaced with an exported JSON of the same shape
+cis_waf_payload_template: "{{ lookup('env', 'CIS_WAF_PAYLOAD_TEMPLATE') | default('cis/waf_payload.json.j2', true) }}"
+
+# Block Tor traffic (custom WAF rule kept first + Onion Routing off)
+cis_block_tor: "{{ lookup('env', 'CIS_BLOCK_TOR') | default('true', true) | bool }}"
+
+# CIS API base URL of the zone being configured
+cis_zone_api_url: "https://api.cis.cloud.ibm.com/v1/{{ cis_crn }}/zones/{{ _cis_domain_id }}"
+
 # SaaS status update
 # -----------------------------------------------------------------------------
 account_id: "{{ lookup('env', 'ACCOUNT_ID') | default('', true) }}"

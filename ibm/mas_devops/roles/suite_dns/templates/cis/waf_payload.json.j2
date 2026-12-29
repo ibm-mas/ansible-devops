@@ -1,0 +1,117 @@
+{#-
+  The WAF configuration for the zone as one JSON document: one key per CIS phase, each value
+  the body PUT to .../rulesets/phases/<phase>/entrypoint. Rules already in the zone that we do
+  not manage are kept, and overrides already on the two rulesets are merged, not replaced.
+-#}
+{%- set fields = cis_waf_rule_fields -%}
+{%- set payload = {} -%}
+
+{%- if waf_managed_supported | bool -%}
+  {%- set existing = waf_existing_rules['http_request_firewall_managed'] or [] -%}
+  {%- set both = [waf_managed_ruleset_id, waf_owasp_ruleset_id] -%}
+  {%- set disable = managed_ruleset_rules_to_disable | map(attribute='rule_id') | unique | list -%}
+
+  {#- keep rules that are not our two execute rules; remember those two as they are now -#}
+  {%- set other_rules = [] -%}
+  {%- set current = {} -%}
+  {%- for rule in existing -%}
+    {%- set ruleset = (rule.get('action_parameters') or {}).get('id') -%}
+    {%- if rule.get('action') == 'execute' and ruleset in both -%}
+      {%- set _ = current.update({ruleset: rule}) -%}
+    {%- else -%}
+      {%- set _ = other_rules.append(rule | dict2items | selectattr('key', 'in', fields) | list | items2dict) -%}
+    {%- endif -%}
+  {%- endfor -%}
+
+  {#- existing overrides are merged; the entries we set (disable list, anomaly rule, paranoia categories) win -#}
+  {%- set old_managed = ((current.get(waf_managed_ruleset_id) or {}).get('action_parameters') or {}).get('overrides') or {} -%}
+  {%- set old_owasp = ((current.get(waf_owasp_ruleset_id) or {}).get('action_parameters') or {}).get('overrides') or {} -%}
+
+  {%- set managed_rules = [] -%}
+  {%- for r in old_managed.get('rules', []) if r.get('id') not in disable -%}
+    {%- set _ = managed_rules.append(r) -%}
+  {%- endfor -%}
+  {%- for id in disable if id in waf_managed_rule_ids -%}
+    {%- set _ = managed_rules.append({'id': id, 'action': 'block', 'enabled': false}) -%}
+  {%- endfor -%}
+  {%- set owasp_rules = [] -%}
+  {%- for r in old_owasp.get('rules', []) if r.get('id') not in disable and r.get('id') != cis_waf_owasp_anomaly_rule_id -%}
+    {%- set _ = owasp_rules.append(r) -%}
+  {%- endfor -%}
+  {%- set _ = owasp_rules.append({'id': cis_waf_owasp_anomaly_rule_id, 'action': 'block', 'enabled': true, 'score_threshold': cis_waf_score_threshold | int}) -%}
+  {%- for id in disable if id in waf_owasp_rule_ids and id != cis_waf_owasp_anomaly_rule_id -%}
+    {%- set _ = owasp_rules.append({'id': id, 'action': 'block', 'enabled': false}) -%}
+  {%- endfor -%}
+  {%- set owasp_cats = [] -%}
+  {%- for c in old_owasp.get('categories', []) if not (c.get('category', '') | string).startswith('paranoia-level-') -%}
+    {%- set _ = owasp_cats.append(c) -%}
+  {%- endfor -%}
+  {%- for level in range(cis_waf_paranoia_level[2:] | int + 1, 5) -%}
+    {%- set _ = owasp_cats.append({'category': 'paranoia-level-' ~ level, 'enabled': false}) -%}
+  {%- endfor -%}
+
+  {%- set managed_rule = {
+    'action': 'execute',
+    'description': 'CIS Managed Ruleset',
+    'enabled': true,
+    'expression': 'true',
+    'action_parameters': {
+      'id': waf_managed_ruleset_id,
+      'version': 'latest',
+      'overrides': old_managed | combine({'rules': managed_rules})
+    }
+  } | combine({'id': current[waf_managed_ruleset_id].id} if waf_managed_ruleset_id in current else {}) -%}
+
+  {%- set owasp_rule = {
+    'action': 'execute',
+    'description': 'CIS OWASP Core Ruleset',
+    'enabled': true,
+    'expression': 'true',
+    'action_parameters': {
+      'id': waf_owasp_ruleset_id,
+      'version': 'latest',
+      'overrides': old_owasp | combine({'rules': owasp_rules}) | combine({'categories': owasp_cats} if (owasp_cats or 'categories' in old_owasp) else {})
+    }
+  } | combine({'id': current[waf_owasp_ruleset_id].id} if waf_owasp_ruleset_id in current else {}) -%}
+
+  {%- set _ = payload.update({'http_request_firewall_managed': {'rules': other_rules + [managed_rule, owasp_rule]}}) -%}
+{%- endif -%}
+
+{%- if cis_waf | bool -%}
+  {%- set existing = waf_existing_rules['http_request_firewall_custom'] or [] -%}
+
+  {#- an existing rule with the same description or expression is taken over (keeps its id) -#}
+  {%- set wanted = [] -%}
+  {%- set taken_ids = [] -%}
+  {%- for want in cis_custom_waf_rules -%}
+    {%- set matches = (existing | selectattr('description', 'equalto', want.description) | list)
+                    + (existing | selectattr('expression', 'equalto', want.expression) | list) -%}
+    {%- set match = (matches | rejectattr('id', 'in', taken_ids) | list | first) | default({}) -%}
+    {%- set rule = match
+          | combine(want | dict2items | selectattr('key', 'in', fields) | list | items2dict)
+          | combine({'enabled': want.enabled | default(true) | bool}) -%}
+    {%- if rule.id is defined -%}
+      {%- set _ = taken_ids.append(rule.id) -%}
+    {%- endif -%}
+    {%- set _ = wanted.append(rule | dict2items | selectattr('key', 'in', fields) | list | items2dict) -%}
+  {%- endfor -%}
+  {%- set updated = {} -%}
+  {%- for rule in wanted if rule.id is defined -%}
+    {%- set _ = updated.update({rule.id: rule}) -%}
+  {%- endfor -%}
+
+  {#- The first declared rule (Tor) is always position 1, new declared rules follow it, and every other
+      rule keeps its position, so runs for different instances on a shared zone do not reorder rules. -#}
+  {%- set first = wanted | first -%}
+  {%- set rules = [first] -%}
+  {%- for rule in wanted[1:] if rule.id is not defined -%}
+    {%- set _ = rules.append(rule) -%}
+  {%- endfor -%}
+  {%- for rule in existing if rule.id != first.get('id') -%}
+    {%- set _ = rules.append(updated[rule.id] if rule.id in updated else (rule | dict2items | selectattr('key', 'in', fields) | list | items2dict)) -%}
+  {%- endfor -%}
+
+  {%- set _ = payload.update({'http_request_firewall_custom': {'rules': rules}}) -%}
+{%- endif -%}
+
+{{ payload | to_nice_json(indent=2) }}
