@@ -75,13 +75,18 @@ jobs:
       # release is a complete distribution channel independent of Artifactory
       # and galaxy.ansible.com: this step deliberately runs before the
       # Artifactory upload so an Artifactory outage cannot leave the release
-      # without its collection archive.
+      # without its collection archive. The asset uses the unversioned name so
+      # that it is downloadable at a fixed URL
+      # (https://github.com/ibm-mas/ansible-devops/releases/latest/download/ibm-mas_devops.tar.gz)
+      # -- used by the ibm.mas cli image build as the galaxy replacement; the
+      # release tag and the tarball's MANIFEST.json identify the version.
       - name: Attach Ansible Collection to the GitHub Release
         if: ${{ github.event_name == 'release' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" "$GITHUB_WORKSPACE/ibm/mas_devops/ibm-mas_devops-${{ env.VERSION }}.tar.gz" --clobber
+          cp "$GITHUB_WORKSPACE/ibm/mas_devops/ibm-mas_devops-${{ env.VERSION }}.tar.gz" "$GITHUB_WORKSPACE/ibm/mas_devops/ibm-mas_devops.tar.gz"
+          gh release upload "$GITHUB_REF_NAME" "$GITHUB_WORKSPACE/ibm/mas_devops/ibm-mas_devops.tar.gz" --clobber
 
       - name: Upload Ansible Collection to Artifactory
         env:
