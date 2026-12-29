@@ -776,6 +776,8 @@
     <cds-select id="breadcrumbs-toc" inline="" placeholder="..." oninput="changeAnchor(this.value)">
     
     
+      <cds-select-item value="#how-it-works">How It Works</cds-select-item>
+    
       <cds-select-item value="#role-variables">Role Variables</cds-select-item>
     
       <cds-select-item value="#example-playbook">Example Playbook</cds-select-item>
@@ -792,9 +794,49 @@
             
             <h1 id="servicemesh_domain_config">servicemesh_domain_config<a class="headerlink" href="#servicemesh_domain_config" title="Permanent link">¤</a></h1>
 <p>Configures Routes, Services, Gateway deployments and Istio configuration to route external requests to MAS through an installed <a href="https://docs.redhat.com/en/documentation/red_hat_openshift_service_mesh">Red Hat OpenShift Service Mesh</a> instance.</p>
-<p>This role is <strong>standalone</strong>: it is not run by the MAS install pipelines. Run it yourself, after MAS has been installed with Service Mesh enabled (<code>mas_use_service_mesh=true</code>, which implies <code>mas_manual_route_mgmt=true</code>) and Red Hat OpenShift Service Mesh has been installed (see the <code>servicemesh</code> role). It can also be run against an existing MAS instance.</p>
-<p>The role reads the <code>routeref-*</code> ConfigMaps that MAS creates in each application namespace (because MAS does not create Routes when manual route management is enabled) and, for each one, creates a gateway Deployment, Service, Istio Gateway, VirtualService and OpenShift Route in the gateway namespace. It also applies the mesh observability resources (Telemetry, istiod ServiceMonitor, istio-proxy PodMonitors and Kiali monitoring access) and the NetworkPolicies required by the mesh.</p>
-<p>The role fails if no Istio control plane is found in <code>servicemesh_namespace</code>, or if it is not <code>Ready</code>.</p>
+<p>This role is a <strong>sample implementation</strong> that can be run directly from this collection. It is <strong>standalone</strong>: it is not run by the MAS install pipelines. Run it after Service Mesh has been installed (see the <code>servicemesh</code> role) and MAS has been installed with Service Mesh enabled (see <code>mas_use_service_mesh</code> and <code>mas_manual_route_mgmt</code> in the <code>suite_install</code> role).</p>
+<h2 id="how-it-works">How It Works<a class="headerlink" href="#how-it-works" title="Permanent link">¤</a></h2>
+<p>With manual route management enabled, MAS does not create OpenShift Routes. Instead it writes a <code>routeref-*</code> ConfigMap into each application namespace (<code>mas-{mas_instance}-{app}</code>), which holds the definition of the Route. This role builds the routing configuration from those ConfigMaps.</p>
+<p>The role:</p>
+<ol>
+<li>Fails if no Istio control plane in <code>servicemesh_namespace</code> is <code>Ready</code>.</li>
+<li>Creates the gateway namespace (<code>servicemesh_gateway_namespace</code>), labelled for sidecar injection.</li>
+<li>Applies the mesh observability resources: a <code>Telemetry</code> resource, an <code>istiod</code> <code>ServiceMonitor</code>, <code>istio-proxy</code> <code>PodMonitor</code>s and Kiali monitoring access.</li>
+<li>Applies the NetworkPolicies listed in the table below.</li>
+<li>For each <code>routeref-*</code> ConfigMap, creates in the gateway namespace a gateway <code>Deployment</code> and <code>Service</code>, an Istio passthrough <code>Gateway</code>, a <code>VirtualService</code> to the original MAS service, and an OpenShift <code>Route</code> with the host and TLS termination from the ConfigMap.</li>
+</ol>
+<p>The NetworkPolicies each select all pods (<code>podSelector: {}</code>) in the namespace:</p>
+<table>
+<thead>
+<tr>
+<th>Policy</th>
+<th>Type</th>
+<th>Where</th>
+<th>What it allows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>allow-prometheus-scraping</code></td>
+<td>Ingress</td>
+<td>Each MAS namespace and the gateway namespace</td>
+<td>TCP <code>15020</code> (<code>istio-proxy</code> metrics), only from the <code>openshift-monitoring</code> and <code>openshift-user-workload-monitoring</code> namespaces</td>
+</tr>
+<tr>
+<td><code>allow-all-egress</code></td>
+<td>Egress</td>
+<td>Each MAS namespace, not the gateway namespace</td>
+<td>Egress to any destination on any port, so that sidecars can reach <code>istiod</code> and MAS pods can still reach the services they depend on. This is the same policy applied by <code>suite_install</code> and <code>suite_app_install</code> when <code>mas_use_service_mesh</code> is <code>true</code></td>
+</tr>
+<tr>
+<td><code>allow-openshift-ingress</code></td>
+<td>Ingress</td>
+<td>Gateway namespace only</td>
+<td>Ingress from the OpenShift router (<code>openshift-ingress</code> and the namespaces in the <code>network.openshift.io/policy-group: ingress</code> group)</td>
+</tr>
+</tbody>
+</table>
+<p>Every MAS application namespace is processed unless <code>mas_app_id</code> is set. Run the role again if you later install further MAS applications, or configure anything else in MAS that creates a new route.</p>
 <h2 id="role-variables">Role Variables<a class="headerlink" href="#role-variables" title="Permanent link">¤</a></h2>
 <table>
 <thead>
@@ -829,6 +871,11 @@
 <td><a href="#servicemesh_gateway_namespace"><code>servicemesh_gateway_namespace</code></a></td>
 <td>No</td>
 <td><code>mas-{mas_instance}-servicemesh</code></td>
+</tr>
+<tr>
+<td><a href="#gateway_strategy"><code>gateway_strategy</code></a></td>
+<td>No</td>
+<td><code>many_gateways</code></td>
 </tr>
 </tbody>
 </table>
@@ -871,6 +918,14 @@
 <li>Default: <code>mas-{mas_instance}-servicemesh</code></li>
 </ul>
 <p>When controlling traffic between multiple MAS instances, this variable allows an independent namespace for the routing configuration to be used, without using the name of either instance.</p>
+<h4 id="gateway_strategy">gateway_strategy<a class="headerlink" href="#gateway_strategy" title="Permanent link">¤</a></h4>
+<p>Strategy used to create the gateways for the MAS routes.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>GATEWAY_STRATEGY</code></li>
+<li>Default: <code>many_gateways</code></li>
+</ul>
+<p><code>many_gateways</code>, which creates a separate gateway for each <code>routeref-*</code> ConfigMap, is the only strategy currently provided.</p>
 <h2 id="example-playbook">Example Playbook<a class="headerlink" href="#example-playbook" title="Permanent link">¤</a></h2>
 <pre><code class="language-yaml">- hosts: localhost
   vars:
@@ -922,6 +977,11 @@
       <div class="md-toc">
         <div class="md-toc__title">On this page</div>
         <ul class="md-toc__list">
+              <li class="md-toc__item">
+                <a href="#how-it-works" class="md-toc__link" data-md-level="1">
+                  How It Works
+                </a>
+              </li>
               <li class="md-toc__item">
                 <a href="#role-variables" class="md-toc__link" data-md-level="1">
                   Role Variables

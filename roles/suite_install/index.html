@@ -863,6 +863,11 @@
 <td><code>false</code></td>
 </tr>
 <tr>
+<td><a href="#mas_use_service_mesh"><code>mas_use_service_mesh</code></a></td>
+<td>No</td>
+<td><code>false</code></td>
+</tr>
+<tr>
 <td><a href="#mas_trust_default_cas"><code>mas_trust_default_cas</code></a></td>
 <td>No</td>
 <td>None</td>
@@ -1017,7 +1022,17 @@
 <li>Environment Variable: <code>MAS_MANUAL_ROUTE_MGMT</code></li>
 <li>Default: <code>false</code></li>
 </ul>
-<p>Set to <code>true</code> only when alternative routing is required — you must then manually create and manage all routes required by MAS yourself.</p>
+<p>Set to <code>true</code> only when alternative routing is required — you must then manually create and manage all routes required by MAS yourself. When enabled, MAS does not create any Routes; instead it creates a <code>routeref-*</code> ConfigMap in the namespace of each MAS application holding the definition of every Route it would have created.</p>
+<p>This must be set to <code>true</code> when <a href="#mas_use_service_mesh">Service Mesh</a> is used to provide ingress to MAS. It is not set automatically by <code>mas_use_service_mesh</code> when running this role directly.</p>
+<h4 id="mas_use_service_mesh">mas_use_service_mesh<a class="headerlink" href="#mas_use_service_mesh" title="Permanent link">¤</a></h4>
+<p>Prepares the MAS core namespace for use with <a href="https://docs.redhat.com/en/documentation/red_hat_openshift_service_mesh">Red Hat OpenShift Service Mesh</a>.</p>
+<ul>
+<li><strong>Optional</strong></li>
+<li>Environment Variable: <code>MAS_USE_SERVICE_MESH</code></li>
+<li>Default: <code>false</code></li>
+</ul>
+<p>When <code>true</code>, the <code>mas-{mas_instance_id}-core</code> namespace is labelled <code>istio-injection=enabled</code> so the MAS pods get an Istio sidecar, and an <code>allow-all-egress</code> NetworkPolicy is applied to the namespace so that the sidecars can reach <code>istiod</code> to obtain their certificates. When <code>false</code> the namespace is labelled <code>istio-injection=disabled</code>.</p>
+<p>Service Mesh itself must already be installed (see the <code>servicemesh</code> role) and is only supported with MAS 9.2 and later. This variable does not enable manual route management, so also set <code>mas_manual_route_mgmt</code> to <code>true</code>, then use the <code>servicemesh_domain_config</code> role after the installation to route external traffic to MAS. Use the same value when installing MAS applications with the <code>suite_app_install</code> role.</p>
 <h4 id="mas_trust_default_cas">mas_trust_default_cas<a class="headerlink" href="#mas_trust_default_cas" title="Permanent link">¤</a></h4>
 <p>Controls whether default system Certificate Authorities (such as Let's Encrypt and DigiCert) are included in MAS trust stores.</p>
 <ul>
