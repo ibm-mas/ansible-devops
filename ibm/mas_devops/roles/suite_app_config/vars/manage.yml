@@ -9,7 +9,6 @@ mas_app_cfg_timeouts: "{{ mas_appws_components | ibm.mas_devops.calculate_manage
 mas_app_cfg_delay: "{{ lookup('env', 'MAS_APP_CFG_DELAY') | default(mas_app_cfg_timeouts.delay, true)}}"
 mas_app_cfg_retries: "{{ lookup('env', 'MAS_APP_CFG_RETRIES') | default(mas_app_cfg_timeouts.retries, true)}}"
 
-
 # Database Settings
 # -----------------------------------------------------------------------------
 mas_app_settings_aio_flag: "{{ lookup('env', 'MAS_APP_SETTINGS_AIO_FLAG') | default('true', true) | bool }}"
@@ -26,7 +25,6 @@ mas_app_settings_skip_image_build: "{{ lookup('env', 'MANAGE_SKIP_IMAGE_BUILD') 
 mas_app_settings_persistent_volumes_flag: "{{ lookup('env', 'MAS_APP_SETTINGS_PERSISTENT_VOLUMES_FLAG') | default(False, true) | bool }}"
 mas_app_settings_persistent_volumes_default_accessmode: "ReadWriteMany"
 
-
 # PVC Management - Doclinks
 # -----------------------------------------------------------------------------
 mas_app_settings_doclinks_pvc_storage_class: "{{ lookup('env', 'MAS_APP_SETTINGS_DOCLINKS_PVC_STORAGE_CLASS') }}" # if not defined by user, it will be automatically defined while setting persistent storage
@@ -34,7 +32,6 @@ mas_app_settings_doclinks_pvc_accessmode: "{{ lookup('env', 'MAS_APP_SETTINGS_DO
 mas_app_settings_doclinks_pvc_name: "{{ lookup('env', 'MAS_APP_SETTINGS_DOCLINKS_PVC_NAME') | default('manage-doclinks', true) }}"
 mas_app_settings_doclinks_pvc_size: "{{ lookup('env', 'MAS_APP_SETTINGS_DOCLINKS_PVC_SIZE') | default('20Gi', true) }}"
 mas_app_settings_doclinks_mount_path: "{{ lookup('env', 'MAS_APP_SETTINGS_DOCLINKS_MOUNT_PATH') | default('/DOCLINKS', true) }}"
-
 
 # PVC Management - BIM
 # -----------------------------------------------------------------------------
@@ -48,7 +45,6 @@ mas_app_settings_bim_pvc_name: "{{ lookup('env', 'MAS_APP_SETTINGS_BIM_PVC_NAME'
 mas_app_settings_bim_pvc_size: "{{ lookup('env', 'MAS_APP_SETTINGS_BIM_PVC_SIZE') | default('20Gi', true) }}"
 mas_app_settings_bim_mount_path: "{{ lookup('env', 'MAS_APP_SETTINGS_BIM_MOUNT_PATH') | default('/bim', true) }}"
 
-
 # PVC Management - JMS queues
 # -----------------------------------------------------------------------------
 # The below will only be set if 'mas_app_settings_server_bundles_size' = 'jms'
@@ -57,7 +53,6 @@ mas_app_settings_jms_queue_pvc_accessmode: "{{ lookup('env', 'MAS_APP_SETTINGS_J
 mas_app_settings_jms_queue_pvc_name: "{{ lookup('env', 'MAS_APP_SETTINGS_JMS_QUEUE_PVC_NAME') | default('manage-jms', true) }}"
 mas_app_settings_jms_queue_pvc_size: "{{ lookup('env', 'MAS_APP_SETTINGS_JMS_QUEUE_PVC_SIZE') | default('20Gi', true) }}"
 mas_app_settings_jms_queue_mount_path: "{{ lookup('env', 'MAS_APP_SETTINGS_JMS_QUEUE_MOUNT_PATH') | default('/jms', true) }}"
-
 
 # PVC Management - BIM & Doclinks
 # -----------------------------------------------------------------------------
@@ -77,7 +72,6 @@ mas_app_settings_persistent_volumes_default:
 
 mas_app_settings_persistent_volumes: "{{ mas_app_settings_persistent_volumes_default if (mas_app_settings_persistent_volumes_flag) else [] }}"
 
-
 # General Settings
 # -----------------------------------------------------------------------------
 # This is to specify if manage installation is full or foundation
@@ -92,7 +86,6 @@ mas_app_settings_secondary_langs: "{{ lookup('env', 'MAS_APP_SETTINGS_SECONDARY_
 
 # property to confifure jms queues
 mas_app_settings_default_jms: "{{ lookup('env', 'MAS_APP_SETTINGS_DEFAULT_JMS') | default('false', true) | bool }}"
-
 
 # Server Bundles
 # -----------------------------------------------------------------------------
@@ -110,6 +103,8 @@ server_bundles_jms_add_server_config_content: "{{ lookup('file', '{{ role_path }
 
 # these settings will define the bundle servers spec
 mas_app_settings_server_bundles_size: "{{ lookup('env', 'MAS_APP_SETTINGS_SERVER_BUNDLES_SIZE') | default('dev', true)  }}"
+# JVM options applied to every server bundle (e.g. "-Dcom.ibm.json4j.max.string.length=10485760")
+mas_app_settings_server_bundles_jvm_options: "{{ lookup('env', 'MAS_APP_SETTINGS_SERVER_BUNDLES_JVM_OPTIONS') | default('', true) }}"
 
 mas_app_settings_server_bundles:
   dev:
@@ -223,7 +218,6 @@ mas_app_settings_server_bundles:
         replica: 1
         routeSubDomain: jms
 
-
 # Customization Archive
 # -----------------------------------------------------------------------------
 mas_app_settings_customization_archive_url: "{{ lookup('env', 'MAS_APP_SETTINGS_CUSTOMIZATION_ARCHIVE_URL') }}"
@@ -242,7 +236,7 @@ mas_app_settings_customization_credentials:
   customizationArchiveCredentials:
     secretName: "{{ mas_app_settings_customization_credentials_secret_name }}"
 
-
 # Pod Templates
 # -----------------------------------------------------------------------------
-manage_workspace_default_podTemplates_containers: ['monitoragent', 'manage-maxinst', 'mcp']
+manage_workspace_default_podTemplates_containers:
+  ["monitoragent", "manage-maxinst", "mcp"]

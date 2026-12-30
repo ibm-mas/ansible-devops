@@ -4,96 +4,97 @@ This role is used to configure specific components of the application workspace 
 
 ## Role Variables
 
-| Variable | Required | Default |
-|----------|----------|---------|
-| [`mas_instance_id`](#mas_instance_id) | Yes | None |
-| [`mas_app_id`](#mas_app_id) | Yes | None |
-| [`mas_workspace_id`](#mas_workspace_id) | Yes | None |
-| [`custom_labels`](#custom_labels) | No | None |
-| [`mas_appws_spec`](#mas_appws_spec) | No | Application-specific defaults |
-| [`mas_appws_bindings_jdbc`](#mas_appws_bindings_jdbc) | No | `system` |
-| [`mas_appws_components`](#mas_appws_components) | No | Application-specific defaults |
-| [`mas_pod_templates_dir`](#mas_pod_templates_dir) | No | None |
-| [`mas_appws_settings_deployment_size`](#mas_appws_settings_deployment_size) | No | `small` |
-| [`cpd_wsl_project_id`](#cpd_wsl_project_id) | Conditional | None |
-| [`cpd_wsl_project_name`](#cpd_wsl_project_name) | No | `wsl-mas-${mas_instance_id}-hputilities` |
-| [`mas_config_dir`](#mas_config_dir) | No | None |
-| [`cpd_product_version`](#cpd_product_version) | Conditional | None |
-| [`cpd_wml_instance_id`](#cpd_wml_instance_id) | No | `openshift` |
-| [`cpd_wml_url`](#cpd_wml_url) | No | `https://internal-nginx-svc.ibm-cpd.svc:12443` |
-| [`aiservice_instance_id`](#aiservice_instance_id) | No | None |
-| [`aiservice_tenant_id`](#aiservice_tenant_id) | Conditional | None |
-| [`mas_appws_bindings_health_wsl_flag`](#mas_appws_bindings_health_wsl_flag) | No | `false` |
-| [`mas_appws_bindings_health_wsl`](#mas_appws_bindings_health_wsl) | No | None |
-| [`mas_app_settings_aio_flag`](#mas_app_settings_aio_flag) | No | `true` |
-| [`mas_app_settings_db_schema`](#mas_app_settings_db_schema) | No | `maximo` |
-| [`mas_app_settings_demodata`](#mas_app_settings_demodata) | No | `false` |
-| [`mas_app_settings_db2vargraphic`](#mas_app_settings_db2vargraphic) | No | `true` |
-| [`mas_app_settings_tablespace`](#mas_app_settings_tablespace) | No | `MAXDATA` |
-| [`mas_app_settings_indexspace`](#mas_app_settings_indexspace) | No | `MAXINDEX` |
-| [`mas_app_settings_persistent_volumes_flag`](#mas_app_settings_persistent_volumes_flag) | No | `false` |
-| [`mas_app_settings_jms_queue_pvc_storage_class`](#mas_app_settings_jms_queue_pvc_storage_class) | No | Auto-detected |
-| [`mas_app_settings_jms_queue_pvc_name`](#mas_app_settings_jms_queue_pvc_name) | No | `manage-jms` |
-| [`mas_app_settings_jms_queue_pvc_size`](#mas_app_settings_jms_queue_pvc_size) | No | `20Gi` |
-| [`mas_app_settings_jms_queue_mount_path`](#mas_app_settings_jms_queue_mount_path) | No | `/jms` |
-| [`mas_app_settings_jms_queue_pvc_accessmode`](#mas_app_settings_jms_queue_pvc_accessmode) | No | `ReadWriteMany` |
-| [`mas_app_settings_default_jms`](#mas_app_settings_default_jms) | No | `false` |
-| [`mas_app_settings_doclinks_pvc_storage_class`](#mas_app_settings_doclinks_pvc_storage_class) | No | Auto-detected |
-| [`mas_app_settings_doclinks_pvc_name`](#mas_app_settings_doclinks_pvc_name) | No | `manage-doclinks` |
-| [`mas_app_settings_doclinks_pvc_size`](#mas_app_settings_doclinks_pvc_size) | No | `20Gi` |
-| [`mas_app_settings_doclinks_mount_path`](#mas_app_settings_doclinks_mount_path) | No | `/DOCLINKS` |
-| [`mas_app_settings_doclinks_pvc_accessmode`](#mas_app_settings_doclinks_pvc_accessmode) | No | `ReadWriteMany` |
-| [`mas_manage_kafkaimageprocessor_pvc_storageclass`](#mas_manage_kafkaimageprocessor_pvc_storageclass) | No | Auto-detected |
-| [`mas_manage_kafkaimageprocessor_pvc_size`](#mas_manage_kafkaimageprocessor_pvc_size) | No | `10Gi` |
-| [`mas_app_settings_bim_pvc_storage_class`](#mas_app_settings_bim_pvc_storage_class) | No | Auto-detected |
-| [`mas_app_settings_bim_pvc_name`](#mas_app_settings_bim_pvc_name) | No | `manage-bim` |
-| [`mas_app_settings_bim_pvc_size`](#mas_app_settings_bim_pvc_size) | No | `20Gi` |
-| [`mas_app_settings_bim_mount_path`](#mas_app_settings_bim_mount_path) | No | `/bim` |
-| [`mas_app_settings_bim_pvc_accessmode`](#mas_app_settings_bim_pvc_accessmode) | No | `ReadWriteMany` |
-| [`mas_app_settings_base_lang`](#mas_app_settings_base_lang) | No | `EN` |
-| [`mas_app_settings_secondary_langs`](#mas_app_settings_secondary_langs) | No | None |
-| [`mas_app_settings_server_bundles_size`](#mas_app_settings_server_bundles_size) | No | `dev` |
-| [`mas_app_settings_customization_archive_url`](#mas_app_settings_customization_archive_url) | No | None |
-| [`mas_app_settings_customization_archive_name`](#mas_app_settings_customization_archive_name) | No | `manage-custom-archive` |
-| [`mas_manage_encryptionsecret_crypto_key`](#mas_manage_encryptionsecret_crypto_key) | No | Auto-generated |
-| [`mas_manage_encryptionsecret_cryptox_key`](#mas_manage_encryptionsecret_cryptox_key) | Conditional | Auto-generated |
-| [`mas_manage_encryptionsecret_old_crypto_key`](#mas_manage_encryptionsecret_old_crypto_key) | No | None |
-| [`mas_manage_encryptionsecret_old_cryptox_key`](#mas_manage_encryptionsecret_old_cryptox_key) | Conditional | None |
-| [`mas_manage_encryptionsecret_aiservice_apikey`](#mas_manage_encryptionsecret_aiservice_apikey) | No | Auto-retrieved |
-| [`mas_manage_encryptionsecret_aiservice_url`](#mas_manage_encryptionsecret_aiservice_url) | Conditional | Auto-retrieved |
-| [`mas_manage_encryptionsecret_aiservice_fqn`](#mas_manage_encryptionsecret_aiservice_fqn) | Conditional | Auto-generated |
-| [`mas_app_settings_server_timezone`](#mas_app_settings_server_timezone) | No | `GMT` |
-| [`mas_ws_facilities_size`](#mas_ws_facilities_size) | No | `small` |
-| [`mas_ws_facilities_app_om_upgrade_mode`](#mas_ws_facilities_app_om_upgrade_mode) | No | `manual` |
-| [`mas_ws_facilities_pull_policy`](#mas_ws_facilities_pull_policy) | No | `IfNotPresent` |
-| [`mas_ws_facilities_liberty_extension_XML`](#mas_ws_facilities_liberty_extension_xml) | No | None |
-| [`mas_ws_facilities_server_timezone`](#mas_ws_facilities_server_timezone) | No | `UTC` |
-| [`mas_ws_facilities_vault_secret`](#mas_ws_facilities_vault_secret) | No | None |
-| [`mas_ws_facilities_dwfagents`](#mas_ws_facilities_dwfagents) | No | `[]` |
-| [`mas_ws_facilities_custom_properties`](#mas_ws_facilities_custom_properties) | No | `false` |
-| [`mas_ws_facilities_properties_file_local`](#mas_ws_facilities_properties_file_local) | No | None |
-| [`mas_ws_facilities_properties_secret_name`](#mas_ws_facilities_properties_secret_name) | No | `custom-facilities-properties` |
-| [`mas_ws_facilities_db_maxconnpoolsize`](#mas_ws_facilities_db_maxconnpoolsize) | No | `200` |
-| [`mas_ws_facilities_routes_timeout`](#mas_ws_facilities_routes_timeout) | No | `600s` |
-| [`mas_ws_facilities_storage_log_class`](#mas_ws_facilities_storage_log_class) | No | Auto-detected |
-| [`mas_ws_facilities_storage_log_mode`](#mas_ws_facilities_storage_log_mode) | No | `ReadWriteOnce` |
-| [`mas_ws_facilities_storage_log_size`](#mas_ws_facilities_storage_log_size) | No | `30` |
-| [`mas_ws_facilities_storage_userfiles_class`](#mas_ws_facilities_storage_userfiles_class) | No | Auto-detected |
-| [`mas_ws_facilities_storage_userfiles_mode`](#mas_ws_facilities_storage_userfiles_mode) | No | `ReadWriteOnce` |
-| [`mas_ws_facilities_storage_userfiles_size`](#mas_ws_facilities_storage_userfiles_size) | No | `50` |
-| [`mas_ws_facilities_dataconnectagent_deploymentmode`](#mas_ws_facilities_dataconnectagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_extendedformulaagent_deploymentmode`](#mas_ws_facilities_extendedformulaagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_formularecalcagent_deploymentmode`](#mas_ws_facilities_formularecalcagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_incomingmailagent_deploymentmode`](#mas_ws_facilities_incomingmailagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_objectmigrationagent_deploymentmode`](#mas_ws_facilities_objectmigrationagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_objectpublishagent_deploymentmode`](#mas_ws_facilities_objectpublishagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_maintenanceagent_deploymentmode`](#mas_ws_facilities_maintenanceagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_reportqueueagent_deploymentmode`](#mas_ws_facilities_reportqueueagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_wfagent_deploymentmode`](#mas_ws_facilities_wfagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_wffutureagent_deploymentmode`](#mas_ws_facilities_wffutureagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_wfnotificationagent_deploymentmode`](#mas_ws_facilities_wfnotificationagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_reservesmtpagent_deploymentmode`](#mas_ws_facilities_reservesmtpagent_deploymentmode) | No | `''` |
-| [`mas_ws_facilities_scheduleragent_deploymentmode`](#mas_ws_facilities_scheduleragent_deploymentmode) | No | `''` |
+| Variable                                                                                                          | Required    | Default                                        |
+| ----------------------------------------------------------------------------------------------------------------- | ----------- | ---------------------------------------------- |
+| [`mas_instance_id`](#mas_instance_id)                                                                             | Yes         | None                                           |
+| [`mas_app_id`](#mas_app_id)                                                                                       | Yes         | None                                           |
+| [`mas_workspace_id`](#mas_workspace_id)                                                                           | Yes         | None                                           |
+| [`custom_labels`](#custom_labels)                                                                                 | No          | None                                           |
+| [`mas_appws_spec`](#mas_appws_spec)                                                                               | No          | Application-specific defaults                  |
+| [`mas_appws_bindings_jdbc`](#mas_appws_bindings_jdbc)                                                             | No          | `system`                                       |
+| [`mas_appws_components`](#mas_appws_components)                                                                   | No          | Application-specific defaults                  |
+| [`mas_pod_templates_dir`](#mas_pod_templates_dir)                                                                 | No          | None                                           |
+| [`mas_appws_settings_deployment_size`](#mas_appws_settings_deployment_size)                                       | No          | `small`                                        |
+| [`cpd_wsl_project_id`](#cpd_wsl_project_id)                                                                       | Conditional | None                                           |
+| [`cpd_wsl_project_name`](#cpd_wsl_project_name)                                                                   | No          | `wsl-mas-${mas_instance_id}-hputilities`       |
+| [`mas_config_dir`](#mas_config_dir)                                                                               | No          | None                                           |
+| [`cpd_product_version`](#cpd_product_version)                                                                     | Conditional | None                                           |
+| [`cpd_wml_instance_id`](#cpd_wml_instance_id)                                                                     | No          | `openshift`                                    |
+| [`cpd_wml_url`](#cpd_wml_url)                                                                                     | No          | `https://internal-nginx-svc.ibm-cpd.svc:12443` |
+| [`aiservice_instance_id`](#aiservice_instance_id)                                                                 | No          | None                                           |
+| [`aiservice_tenant_id`](#aiservice_tenant_id)                                                                     | Conditional | None                                           |
+| [`mas_appws_bindings_health_wsl_flag`](#mas_appws_bindings_health_wsl_flag)                                       | No          | `false`                                        |
+| [`mas_appws_bindings_health_wsl`](#mas_appws_bindings_health_wsl)                                                 | No          | None                                           |
+| [`mas_app_settings_aio_flag`](#mas_app_settings_aio_flag)                                                         | No          | `true`                                         |
+| [`mas_app_settings_db_schema`](#mas_app_settings_db_schema)                                                       | No          | `maximo`                                       |
+| [`mas_app_settings_demodata`](#mas_app_settings_demodata)                                                         | No          | `false`                                        |
+| [`mas_app_settings_db2vargraphic`](#mas_app_settings_db2vargraphic)                                               | No          | `true`                                         |
+| [`mas_app_settings_tablespace`](#mas_app_settings_tablespace)                                                     | No          | `MAXDATA`                                      |
+| [`mas_app_settings_indexspace`](#mas_app_settings_indexspace)                                                     | No          | `MAXINDEX`                                     |
+| [`mas_app_settings_persistent_volumes_flag`](#mas_app_settings_persistent_volumes_flag)                           | No          | `false`                                        |
+| [`mas_app_settings_jms_queue_pvc_storage_class`](#mas_app_settings_jms_queue_pvc_storage_class)                   | No          | Auto-detected                                  |
+| [`mas_app_settings_jms_queue_pvc_name`](#mas_app_settings_jms_queue_pvc_name)                                     | No          | `manage-jms`                                   |
+| [`mas_app_settings_jms_queue_pvc_size`](#mas_app_settings_jms_queue_pvc_size)                                     | No          | `20Gi`                                         |
+| [`mas_app_settings_jms_queue_mount_path`](#mas_app_settings_jms_queue_mount_path)                                 | No          | `/jms`                                         |
+| [`mas_app_settings_jms_queue_pvc_accessmode`](#mas_app_settings_jms_queue_pvc_accessmode)                         | No          | `ReadWriteMany`                                |
+| [`mas_app_settings_default_jms`](#mas_app_settings_default_jms)                                                   | No          | `false`                                        |
+| [`mas_app_settings_doclinks_pvc_storage_class`](#mas_app_settings_doclinks_pvc_storage_class)                     | No          | Auto-detected                                  |
+| [`mas_app_settings_doclinks_pvc_name`](#mas_app_settings_doclinks_pvc_name)                                       | No          | `manage-doclinks`                              |
+| [`mas_app_settings_doclinks_pvc_size`](#mas_app_settings_doclinks_pvc_size)                                       | No          | `20Gi`                                         |
+| [`mas_app_settings_doclinks_mount_path`](#mas_app_settings_doclinks_mount_path)                                   | No          | `/DOCLINKS`                                    |
+| [`mas_app_settings_doclinks_pvc_accessmode`](#mas_app_settings_doclinks_pvc_accessmode)                           | No          | `ReadWriteMany`                                |
+| [`mas_manage_kafkaimageprocessor_pvc_storageclass`](#mas_manage_kafkaimageprocessor_pvc_storageclass)             | No          | Auto-detected                                  |
+| [`mas_manage_kafkaimageprocessor_pvc_size`](#mas_manage_kafkaimageprocessor_pvc_size)                             | No          | `10Gi`                                         |
+| [`mas_app_settings_bim_pvc_storage_class`](#mas_app_settings_bim_pvc_storage_class)                               | No          | Auto-detected                                  |
+| [`mas_app_settings_bim_pvc_name`](#mas_app_settings_bim_pvc_name)                                                 | No          | `manage-bim`                                   |
+| [`mas_app_settings_bim_pvc_size`](#mas_app_settings_bim_pvc_size)                                                 | No          | `20Gi`                                         |
+| [`mas_app_settings_bim_mount_path`](#mas_app_settings_bim_mount_path)                                             | No          | `/bim`                                         |
+| [`mas_app_settings_bim_pvc_accessmode`](#mas_app_settings_bim_pvc_accessmode)                                     | No          | `ReadWriteMany`                                |
+| [`mas_app_settings_base_lang`](#mas_app_settings_base_lang)                                                       | No          | `EN`                                           |
+| [`mas_app_settings_secondary_langs`](#mas_app_settings_secondary_langs)                                           | No          | None                                           |
+| [`mas_app_settings_server_bundles_size`](#mas_app_settings_server_bundles_size)                                   | No          | `dev`                                          |
+| [`mas_app_settings_server_bundles_jvm_options`](#mas_app_settings_server_bundles_jvm_options)                     | No          | None                                           |
+| [`mas_app_settings_customization_archive_url`](#mas_app_settings_customization_archive_url)                       | No          | None                                           |
+| [`mas_app_settings_customization_archive_name`](#mas_app_settings_customization_archive_name)                     | No          | `manage-custom-archive`                        |
+| [`mas_manage_encryptionsecret_crypto_key`](#mas_manage_encryptionsecret_crypto_key)                               | No          | Auto-generated                                 |
+| [`mas_manage_encryptionsecret_cryptox_key`](#mas_manage_encryptionsecret_cryptox_key)                             | Conditional | Auto-generated                                 |
+| [`mas_manage_encryptionsecret_old_crypto_key`](#mas_manage_encryptionsecret_old_crypto_key)                       | No          | None                                           |
+| [`mas_manage_encryptionsecret_old_cryptox_key`](#mas_manage_encryptionsecret_old_cryptox_key)                     | Conditional | None                                           |
+| [`mas_manage_encryptionsecret_aiservice_apikey`](#mas_manage_encryptionsecret_aiservice_apikey)                   | No          | Auto-retrieved                                 |
+| [`mas_manage_encryptionsecret_aiservice_url`](#mas_manage_encryptionsecret_aiservice_url)                         | Conditional | Auto-retrieved                                 |
+| [`mas_manage_encryptionsecret_aiservice_fqn`](#mas_manage_encryptionsecret_aiservice_fqn)                         | Conditional | Auto-generated                                 |
+| [`mas_app_settings_server_timezone`](#mas_app_settings_server_timezone)                                           | No          | `GMT`                                          |
+| [`mas_ws_facilities_size`](#mas_ws_facilities_size)                                                               | No          | `small`                                        |
+| [`mas_ws_facilities_app_om_upgrade_mode`](#mas_ws_facilities_app_om_upgrade_mode)                                 | No          | `manual`                                       |
+| [`mas_ws_facilities_pull_policy`](#mas_ws_facilities_pull_policy)                                                 | No          | `IfNotPresent`                                 |
+| [`mas_ws_facilities_liberty_extension_XML`](#mas_ws_facilities_liberty_extension_xml)                             | No          | None                                           |
+| [`mas_ws_facilities_server_timezone`](#mas_ws_facilities_server_timezone)                                         | No          | `UTC`                                          |
+| [`mas_ws_facilities_vault_secret`](#mas_ws_facilities_vault_secret)                                               | No          | None                                           |
+| [`mas_ws_facilities_dwfagents`](#mas_ws_facilities_dwfagents)                                                     | No          | `[]`                                           |
+| [`mas_ws_facilities_custom_properties`](#mas_ws_facilities_custom_properties)                                     | No          | `false`                                        |
+| [`mas_ws_facilities_properties_file_local`](#mas_ws_facilities_properties_file_local)                             | No          | None                                           |
+| [`mas_ws_facilities_properties_secret_name`](#mas_ws_facilities_properties_secret_name)                           | No          | `custom-facilities-properties`                 |
+| [`mas_ws_facilities_db_maxconnpoolsize`](#mas_ws_facilities_db_maxconnpoolsize)                                   | No          | `200`                                          |
+| [`mas_ws_facilities_routes_timeout`](#mas_ws_facilities_routes_timeout)                                           | No          | `600s`                                         |
+| [`mas_ws_facilities_storage_log_class`](#mas_ws_facilities_storage_log_class)                                     | No          | Auto-detected                                  |
+| [`mas_ws_facilities_storage_log_mode`](#mas_ws_facilities_storage_log_mode)                                       | No          | `ReadWriteOnce`                                |
+| [`mas_ws_facilities_storage_log_size`](#mas_ws_facilities_storage_log_size)                                       | No          | `30`                                           |
+| [`mas_ws_facilities_storage_userfiles_class`](#mas_ws_facilities_storage_userfiles_class)                         | No          | Auto-detected                                  |
+| [`mas_ws_facilities_storage_userfiles_mode`](#mas_ws_facilities_storage_userfiles_mode)                           | No          | `ReadWriteOnce`                                |
+| [`mas_ws_facilities_storage_userfiles_size`](#mas_ws_facilities_storage_userfiles_size)                           | No          | `50`                                           |
+| [`mas_ws_facilities_dataconnectagent_deploymentmode`](#mas_ws_facilities_dataconnectagent_deploymentmode)         | No          | `''`                                           |
+| [`mas_ws_facilities_extendedformulaagent_deploymentmode`](#mas_ws_facilities_extendedformulaagent_deploymentmode) | No          | `''`                                           |
+| [`mas_ws_facilities_formularecalcagent_deploymentmode`](#mas_ws_facilities_formularecalcagent_deploymentmode)     | No          | `''`                                           |
+| [`mas_ws_facilities_incomingmailagent_deploymentmode`](#mas_ws_facilities_incomingmailagent_deploymentmode)       | No          | `''`                                           |
+| [`mas_ws_facilities_objectmigrationagent_deploymentmode`](#mas_ws_facilities_objectmigrationagent_deploymentmode) | No          | `''`                                           |
+| [`mas_ws_facilities_objectpublishagent_deploymentmode`](#mas_ws_facilities_objectpublishagent_deploymentmode)     | No          | `''`                                           |
+| [`mas_ws_facilities_maintenanceagent_deploymentmode`](#mas_ws_facilities_maintenanceagent_deploymentmode)         | No          | `''`                                           |
+| [`mas_ws_facilities_reportqueueagent_deploymentmode`](#mas_ws_facilities_reportqueueagent_deploymentmode)         | No          | `''`                                           |
+| [`mas_ws_facilities_wfagent_deploymentmode`](#mas_ws_facilities_wfagent_deploymentmode)                           | No          | `''`                                           |
+| [`mas_ws_facilities_wffutureagent_deploymentmode`](#mas_ws_facilities_wffutureagent_deploymentmode)               | No          | `''`                                           |
+| [`mas_ws_facilities_wfnotificationagent_deploymentmode`](#mas_ws_facilities_wfnotificationagent_deploymentmode)   | No          | `''`                                           |
+| [`mas_ws_facilities_reservesmtpagent_deploymentmode`](#mas_ws_facilities_reservesmtpagent_deploymentmode)         | No          | `''`                                           |
+| [`mas_ws_facilities_scheduleragent_deploymentmode`](#mas_ws_facilities_scheduleragent_deploymentmode)             | No          | `''`                                           |
 
 Variables marked as Conditional are only required in specific circumstances: `aiservice_tenant_id` and the AI Service encryption secret properties apply when AI Service integration is enabled, `cpd_wsl_project_id` and `cpd_product_version` apply to Predict / Health & Predict Utilities configuration, and the `cryptox_key` properties apply when the corresponding crypto key is set.
 
@@ -150,7 +151,7 @@ Custom workspace deployment specification, overriding the component-based config
 - Default: Application-specific defaults in `vars/defaultspecs/{mas_app_id}.yml`
 
 !!! warning
-    Setting `mas_appws_spec` overrides **all** settings from `mas_appws_components`. It provides complete control over the workspace spec but requires deep knowledge of the workspace CR structure — incorrect specs can cause deployment failures.
+Setting `mas_appws_spec` overrides **all** settings from `mas_appws_components`. It provides complete control over the workspace spec but requires deep knowledge of the workspace CR structure — incorrect specs can cause deployment failures.
 
 Use `mas_appws_components` for standard deployments; only use this variable when you need advanced customization beyond what component-based configuration offers.
 
@@ -163,7 +164,7 @@ JDBC binding scope for the workspace — `system` (shared system-level database 
 - Default: `system`
 
 !!! important
-    For Maximo Real Estate and Facilities applications, use the `workspace-application` scope. The default `system` scope is suitable for most other applications.
+For Maximo Real Estate and Facilities applications, use the `workspace-application` scope. The default `system` scope is suitable for most other applications.
 
 JDBC configuration must exist at the specified scope level.
 
@@ -488,7 +489,7 @@ Persistent volume storage access mode for the doclinks/attachments configuration
 The following properties configure the persistent volume for the Kafka Image Processor component when the Civil Infrastructure component is enabled.
 
 !!! important
-    As of Manage 9.2, these properties are **required** when the Civil Infrastructure component is enabled. They are not supported in earlier releases. The role automatically detects the Manage version and only includes these settings when Manage >= 9.2.
+As of Manage 9.2, these properties are **required** when the Civil Infrastructure component is enabled. They are not supported in earlier releases. The role automatically detects the Manage version and only includes these settings when Manage >= 9.2.
 
 #### mas_manage_kafkaimageprocessor_pvc_storageclass
 
@@ -596,6 +597,19 @@ Currently supported server bundle sizes:
 For more details about the Manage application server bundle configuration, refer to [Setting the server bundles for Manage application](https://www.ibm.com/docs/en/maximo-manage/continuous-delivery?topic=manage-setting-server-bundles).
 
 ### Customization Archive Settings
+
+#### mas_app_settings_server_bundles_jvm_options
+
+JVM options added to every Manage server bundle (`jvmOptions` in the ManageWorkspace server bundle spec). When not set, `jvmOptions` is not added to the bundles.
+
+- **Optional**
+- Environment Variable: `MAS_APP_SETTINGS_SERVER_BUNDLES_JVM_OPTIONS`
+- Default: None
+
+For example, to raise the JSON4J maximum string length (fixes `BMXAA9233E ... String length exceeds maximum allowed length of 1048576 characters`):
+
+````bash
+export MAS_APP_SETTINGS_SERVER_BUNDLES_JVM_OPTIONS="-Dcom.ibm.json4j.max.string.length=209715200"
 
 #### mas_app_settings_customization_archive_url
 
@@ -707,7 +721,7 @@ Application Object Migration mode — `manual`, `load-only`, or `automatic`.
 - Default: `manual`
 
 !!! warning
-    Application upgrades can overwrite your custom changes — do not select `automatic` if you have customized your application. Currently supported Maximo Real Estate and Facilities release versions are `9.2.x` and above.
+Application upgrades can overwrite your custom changes — do not select `automatic` if you have customized your application. Currently supported Maximo Real Estate and Facilities release versions are `9.2.x` and above.
 
 #### mas_ws_facilities_pull_policy
 
@@ -738,7 +752,7 @@ data:
   extensions.xml: <!-- Custom XML tags -->
 type: Opaque
 EOF
-```
+````
 
 #### mas_ws_facilities_server_timezone
 
