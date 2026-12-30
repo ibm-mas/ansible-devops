@@ -692,7 +692,7 @@ If you also want the Manage DB2 database aligned with the same timezone, you mus
 
 #### mas_ws_facilities_size
 
-Size of the Facilities deployment — `small`, `medium`, or `large`.
+Size of the Facilities deployment — `small`, `medium`, `large`, or `custom` (the `custom` size option is available only in Maximo Real Estate and Facilities 9.2.0 and above). Setting to `custom` is recommended when configuring custom agent deployment modes via `mas_ws_facilities_*_deploymentmode`. Without that, the operator will ignore the agent deployment modes.
 
 - **Optional**
 - Environment Variable: `MAS_FACILITIES_SIZE`
