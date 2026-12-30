@@ -125,6 +125,31 @@ class TestWaitForSubscriptionApproval:
         assert result["waited"] is False
         display.display.assert_not_called()
 
+    def test_skipped_subscription_is_warned_about(self):
+        display = Mock()
+        skipped = makeSubscriptionEntry(converged=None, installedCSV="test-operator.v1.0.0", skipped=True, skipReason="no PackageManifest for package 'test-operator'")
+        status = makeStatus(pendingApprovals=[], subscriptions=[skipped, makeSubscriptionEntry(name="other")])
+        with patch.object(olm_approvals, "getNamespaceApprovalStatus", return_value=status):
+            with patch.object(olm_approvals, "waitForSubscriptionConvergence", return_value=status):
+                olm_approvals.waitForSubscriptionApproval(Mock(), display, "test-namespace")
+
+        # Only the subscription that could not be verified is reported
+        display.warning.assert_called_once()
+        warning = str(display.warning.call_args.args[0])
+        assert "test-operator" in warning
+        assert "NOT verified" in warning
+        assert "no PackageManifest for package 'test-operator'" in warning
+        assert "test-operator.v1.0.0" in warning
+
+    def test_converged_subscriptions_are_not_warned_about(self):
+        display = Mock()
+        status = makeStatus(pendingApprovals=[], subscriptions=[makeSubscriptionEntry()])
+        with patch.object(olm_approvals, "getNamespaceApprovalStatus", return_value=status):
+            with patch.object(olm_approvals, "waitForSubscriptionConvergence", return_value=status):
+                olm_approvals.waitForSubscriptionApproval(Mock(), display, "test-namespace")
+
+        display.warning.assert_not_called()
+
     def test_automatic_mode_mismatch_raises(self):
         display = Mock()
         status = makeStatus(approvalMode="Automatic", pendingApprovals=[APPROVAL])
@@ -430,6 +455,24 @@ class TestWaitForClusterApproval:
         assert mockWait.call_args.kwargs["pollInterval"] == 15
         assert mockWait.call_args.kwargs["approvalMode"] == "Manual"
         assert mockWait.call_args.kwargs["onPending"] is not None
+
+    def test_skipped_subscriptions_are_warned_about_per_namespace(self):
+        display = Mock()
+        skipped = makeSubscriptionEntry(converged=None, skipped=True, skipReason="no PackageManifest for package 'test-operator'")
+        result = {
+            "waited": False,
+            "namespaces": ["ns-a", "ns-b"],
+            "statuses": {
+                "ns-a": makeStatus(namespace="ns-a", subscriptions=[skipped]),
+                "ns-b": makeStatus(namespace="ns-b", subscriptions=[makeSubscriptionEntry()]),
+            },
+        }
+        with patch.object(olm_approvals, "waitForClusterConvergence", return_value=result):
+            outcome = olm_approvals.waitForClusterApproval(Mock(), display, approvalMode="Manual")
+
+        assert outcome is result
+        display.warning.assert_called_once()
+        assert "in ns-a was NOT verified" in str(display.warning.call_args.args[0])
 
     def test_full_scope_report_prints_every_plan_up_front(self):
         display = Mock()

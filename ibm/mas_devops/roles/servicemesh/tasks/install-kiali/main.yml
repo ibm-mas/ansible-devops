@@ -27,6 +27,10 @@
   delay: 20 # seconds
 
 # catalog_source is omitted when not set, so it is detected from the PackageManifest
+#
+# Kiali operator 2.33.3+ only processes Kiali CRs in approved namespaces (the default is the
+# operator's own namespace). KIALI_CR_ALLOWED_NAMESPACES replaces that default, so it must list
+# openshift-operators as well as the namespace the Kiali CR is created in.
 - name: "install-kiali : Create Kiali {{ kiali_channel }} Subscription"
   ibm.mas_devops.apply_subscription:
     namespace: "openshift-operators"
@@ -36,6 +40,10 @@
     catalog_source_namespace: "{{ servicemesh_catalog_source_namespace }}"
     starting_csv: "{{ kiali_starting_csv }}"
     install_mode: AllNamespaces
+    config:
+      env:
+        - name: KIALI_CR_ALLOWED_NAMESPACES
+          value: "openshift-operators,{{ servicemesh_namespace }}"
   register: subscription
 
 # 2. Ensure the Istio control-plane namespace exists

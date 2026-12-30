@@ -53,6 +53,26 @@ from mas.devops.olm import (
 STATUS_INTERVAL = 300
 
 
+def warnSkippedSubscriptions(display, namespace, status):
+    """
+    Warn, through the Ansible display, about Subscriptions the convergence gate could not verify.
+
+    The package treats a Subscription with no derivable channel head (no PackageManifest, or the channel
+    is absent from it) as converged so that a removed catalog cannot wedge installs. That also means a
+    Subscription which never reached its channel head passes the gate unnoticed when its PackageManifest
+    disappears mid-wait (for example while the catalog pod restarts). The package only logs this, which
+    Ansible prints as an easily missed stderr warning, so it is reported here as a proper task warning.
+    """
+    for entry in status.get("subscriptions", []):
+        if entry.get("skipped"):
+            display.warning(
+                f"Subscription {entry['name']} (package {entry['package']}, channel {entry['channel']}) in {namespace} was NOT verified "
+                f"to have reached its channel head and is being treated as converged: {entry['skipReason']}. "
+                f"Installed CSV: {entry['installedCSV'] or 'none'}. Check that the catalog is healthy and that the operator "
+                "was updated as expected."
+            )
+
+
 def resolveTaskApprovalMode(taskArg=None):
     """
     Resolve the effective install plan approval mode for a task.
@@ -231,6 +251,8 @@ def waitForSubscriptionApproval(dynClient, display, namespace, packageName=None,
         # as installedCSV -> targetCSV
         raise
 
+    warnSkippedSubscriptions(display, namespace, finalStatus)
+
     finalStatus["waited"] = waited
     finalStatus["packageStatus"] = None
     if packageName is not None:
@@ -331,4 +353,7 @@ def waitForClusterApproval(dynClient, display, timeout=None, pollInterval=30, ap
 
         return True
 
-    return waitForClusterConvergence(dynClient, timeout=timeout, pollInterval=pollInterval, approvalMode=approvalMode, onPending=onPending)
+    result = waitForClusterConvergence(dynClient, timeout=timeout, pollInterval=pollInterval, approvalMode=approvalMode, onPending=onPending)
+    for namespace, status in result.get("statuses", {}).items():
+        warnSkippedSubscriptions(display, namespace, status)
+    return result
