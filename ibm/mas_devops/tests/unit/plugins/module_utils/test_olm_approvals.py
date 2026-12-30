@@ -127,7 +127,12 @@ class TestWaitForSubscriptionApproval:
 
     def test_skipped_subscription_is_warned_about(self):
         display = Mock()
-        skipped = makeSubscriptionEntry(converged=None, installedCSV="test-operator.v1.0.0", skipped=True, skipReason="no PackageManifest for package 'test-operator'")
+        skipped = makeSubscriptionEntry(
+            converged=None,
+            installedCSV="test-operator.v1.0.0",
+            skipped=True,
+            skipReason="no PackageManifest for package 'test-operator'"
+        )
         status = makeStatus(pendingApprovals=[], subscriptions=[skipped, makeSubscriptionEntry(name="other")])
         with patch.object(olm_approvals, "getNamespaceApprovalStatus", return_value=status):
             with patch.object(olm_approvals, "waitForSubscriptionConvergence", return_value=status):
