@@ -2,11 +2,29 @@
 
 Configures Routes, Services, Gateway deployments and Istio configuration to route external requests to MAS through an installed [Red Hat OpenShift Service Mesh](https://docs.redhat.com/en/documentation/red_hat_openshift_service_mesh) instance.
 
-This role is **standalone**: it is not run by the MAS install pipelines. Run it yourself, after MAS has been installed with Service Mesh enabled (`mas_use_service_mesh=true`, which implies `mas_manual_route_mgmt=true`) and Red Hat OpenShift Service Mesh has been installed (see the `servicemesh` role). It can also be run against an existing MAS instance.
+This role is a **sample implementation** that can be run directly from this collection. It is **standalone**: it is not run by the MAS install pipelines. Run it after Service Mesh has been installed (see the `servicemesh` role) and MAS has been installed with Service Mesh enabled (see `mas_use_service_mesh` and `mas_manual_route_mgmt` in the `suite_install` role).
 
-The role reads the `routeref-*` ConfigMaps that MAS creates in each application namespace (because MAS does not create Routes when manual route management is enabled) and, for each one, creates a gateway Deployment, Service, Istio Gateway, VirtualService and OpenShift Route in the gateway namespace. It also applies the mesh observability resources (Telemetry, istiod ServiceMonitor, istio-proxy PodMonitors and Kiali monitoring access) and the NetworkPolicies required by the mesh.
+## How It Works
 
-The role fails if no Istio control plane is found in `servicemesh_namespace`, or if it is not `Ready`.
+With manual route management enabled, MAS does not create OpenShift Routes. Instead it writes a `routeref-*` ConfigMap into each application namespace (`mas-{mas_instance}-{app}`), which holds the definition of the Route. This role builds the routing configuration from those ConfigMaps.
+
+The role:
+
+1. Fails if no Istio control plane in `servicemesh_namespace` is `Ready`.
+2. Creates the gateway namespace (`servicemesh_gateway_namespace`), labelled for sidecar injection.
+3. Applies the mesh observability resources: a `Telemetry` resource, an `istiod` `ServiceMonitor`, `istio-proxy` `PodMonitor`s and Kiali monitoring access.
+4. Applies the NetworkPolicies listed in the table below.
+5. For each `routeref-*` ConfigMap, creates in the gateway namespace a gateway `Deployment` and `Service`, an Istio passthrough `Gateway`, a `VirtualService` to the original MAS service, and an OpenShift `Route` with the host and TLS termination from the ConfigMap.
+
+The NetworkPolicies each select all pods (`podSelector: {}`) in the namespace:
+
+| Policy | Type | Where | What it allows |
+|--------|------|-------|----------------|
+| `allow-prometheus-scraping` | Ingress | Each MAS namespace and the gateway namespace | TCP `15020` (`istio-proxy` metrics), only from the `openshift-monitoring` and `openshift-user-workload-monitoring` namespaces |
+| `allow-all-egress` | Egress | Each MAS namespace, not the gateway namespace | Egress to any destination on any port, so that sidecars can reach `istiod` and MAS pods can still reach the services they depend on. This is the same policy applied by `suite_install` and `suite_app_install` when `mas_use_service_mesh` is `true` |
+| `allow-openshift-ingress` | Ingress | Gateway namespace only | Ingress from the OpenShift router (`openshift-ingress` and the namespaces in the `network.openshift.io/policy-group: ingress` group) |
+
+Every MAS application namespace is processed unless `mas_app_id` is set. Run the role again if you later install further MAS applications, or configure anything else in MAS that creates a new route.
 
 ## Role Variables
 
@@ -17,6 +35,7 @@ The role fails if no Istio control plane is found in `servicemesh_namespace`, or
 | [`mas_app_id`](#mas_app_id) | No | All MAS namespaces |
 | [`servicemesh_namespace`](#servicemesh_namespace) | No | `istio-system` |
 | [`servicemesh_gateway_namespace`](#servicemesh_gateway_namespace) | No | `mas-{mas_instance}-servicemesh` |
+| [`gateway_strategy`](#gateway_strategy) | No | `many_gateways` |
 
 ### Domain Routing
 
@@ -65,6 +84,16 @@ The namespace into which the service mesh domain configuration will be installed
 - Default: `mas-{mas_instance}-servicemesh`
 
 When controlling traffic between multiple MAS instances, this variable allows an independent namespace for the routing configuration to be used, without using the name of either instance.
+
+#### gateway_strategy
+
+Strategy used to create the gateways for the MAS routes.
+
+- **Optional**
+- Environment Variable: `GATEWAY_STRATEGY`
+- Default: `many_gateways`
+
+`many_gateways`, which creates a separate gateway for each `routeref-*` ConfigMap, is the only strategy currently provided.
 
 ## Example Playbook
 
