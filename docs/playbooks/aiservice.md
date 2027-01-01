@@ -95,6 +95,8 @@ Optional environment variables
 * `AISERVICE_S3_ACTION` Whether to install or remove s3 (default value is: install)
 * `INSTALL_DB2` Whether to install DB2 (default value is: false)
 * `INSTALL_MINIO` Whether to install MinIO (default value is: false)
+* `INSTALL_CEPH` Whether to install ODF (Ceph) when it is not ready, `LSO_DEVICE_PATH` is the disk it uses (default value is: false)
+* `CREATE_CEPH_BUCKETS` Whether to create the `km-tenants` and `km-templates` buckets in ODF, the AI Service then uses them instead of the S3 settings (default value is: false)
 * `INSTALL_SLS` Whether to install IBM Suite License Service (default value is: false)
 * `INSTALL_DRO` Whether to install IBM Data Reporter Operator (default value is: false)
 * `AISERVICE_DB2_USERNAME` The username to use for authentication with the database
@@ -156,6 +158,8 @@ export SLS_LICENSE_ID=""
 export SLS_LICENSE_FILE=""
 export INSTALL_DB2=""
 export INSTALL_MINIO=""
+export INSTALL_CEPH=""
+export CREATE_CEPH_BUCKETS=""
 export INSTALL_MONGO=""
 export INSTALL_SLS=""
 export INSTALL_DRO=""
@@ -187,6 +191,37 @@ export AISERVICE_TENANT_ENTITLEMENT_START_DATE="YYYY-MM-DD"
 export AISERVICE_TENANT_ENTITLEMENT_END_DATE="YYYY-MM-DD"
 oc login --token=xxxx --server=https://myocpserver
 ansible-playbook playbooks/aiservice.yml
+```
+
+Migrate object storage from MinIO to Ceph
+-------------------------------------------------------------------------------
+Moves an existing AI Service instance from the in-cluster MinIO to ODF (Ceph). This is the same sequence that `mas update` runs when updating to a Ceph-era catalog:
+
+0. `ocs` role: install ODF if it is not ready
+1. `minio` role, `MINIO_ACTION=backup`: back up every MinIO bucket to `MAS_CONFIG_DIR/minio-backup`
+2. `cos_bucket` role, `COS_TYPE=odf` `COS_BUCKET_ACTION=restore`: restore the backup into ODF, one bucket per MinIO bucket
+3. `aiservice` role, `AISERVICE_ACTION=update`: point the instance and its tenants at ODF (the ODF service CA is stored as `ca.crt` in `km-s3-secret` and copied to the tenant namespaces), add the same CA to the RHOAI `DSCInitialization` trusted CA bundle if it is not already there, then restart it
+
+The `ocs` role installs ODF when it is not ready (`LSO_DEVICE_PATH` is the disk it uses, default `/dev/vdb`). The restore waits up to 5 minutes for the StorageCluster to be Ready and fails if it is not. The `aiservice` update adds `odf-console` to the OpenShift console plugins when it is missing, so the buckets show up in the console. The playbook does nothing for an instance that is not on the in-cluster MinIO. MinIO is **not** removed. The AI Service is unavailable while it restarts.
+
+```bash
+export AISERVICE_INSTANCE_ID="<instanceId>"
+# Needs room for all of the data in MinIO
+export MAS_CONFIG_DIR="/path/with/enough/space"
+oc login --token=xxxx --server=https://myocpserver
+ansible-playbook playbooks/aiservice_minio_to_ceph.yml
+```
+
+Optional: `MINIO_NAMESPACE` (default `minio`), `MINIO_INSTANCE_NAME` (default `minio`), `ODF_BUCKET_NAMESPACE` (default `openshift-storage`), `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` (read from the MinIO deployment when not set).
+
+Once AI Service is verified on Ceph, remove MinIO:
+
+```bash
+export ROLE_NAME="minio"
+export MINIO_ACTION="uninstall"
+export MINIO_DELETE_PVC="true"
+export MINIO_DELETE_NAMESPACE="true"
+ansible-playbook playbooks/run_role.yml
 ```
 
 Create S3
