@@ -36,8 +36,9 @@ clean:
 # ansible-lint must not auto-install anything into the default path.
 LINT_HOME ?= tmp/lint
 LINT_COLLECTIONS_PATH ?= $(LINT_HOME)/collections
+LINT_DEPS ?= lint-deps
 
-.PHONY: dev-deps lint lint-python lint-yaml lint-ansible lint-collection-deps
+.PHONY: dev-deps lint lint-python lint-yaml lint-ansible lint-collection-deps lint-deps-update
 
 dev-deps:
 	pip install -r requirements-lint.txt
@@ -56,14 +57,36 @@ lint-collection-deps:
 	# exists so that module FQCNs (this collection's own modules and its
 	# galaxy.yml dependencies) can be resolved during args/syntax-check
 	# validation. It is rebuilt from source on every run, so the installed
-	# copy can never go stale. Dependencies are installed once and cached.
+	# copy can never go stale.
 	ansible-galaxy collection build --output-path $(LINT_HOME) ibm/mas_devops --force
+	# The galaxy.yml dependencies are vendored as tarballs under lint-deps/
+	# (see lint-deps/README.md) and installed with --no-deps, so that lint
+	# never contacts galaxy.ansible.com: the site has availability issues,
+	# and its open-ended version ranges could otherwise break lint overnight
+	# when a new dependency release lands. Vendored versions must satisfy
+	# the ranges in ibm/mas_devops/galaxy.yml; refresh them deliberately
+	# with 'make lint-deps-update'.
 	# ibm.cloudcollection (<1.52) declares requires_ansible <2.11 while this
 	# collection itself requires ansible >= 2.20, so the version-mismatch check
 	# is metadata-only noise here and is deliberately ignored for the lint install
 	ANSIBLE_HOME=$(CURDIR)/$(LINT_HOME)/home \
 	ANSIBLE_COLLECTIONS_PATH=$(CURDIR)/$(LINT_COLLECTIONS_PATH) ANSIBLE_COLLECTIONS_ON_ANSIBLE_VERSION_MISMATCH=ignore \
-		ansible-galaxy collection install $(LINT_HOME)/ibm-mas_devops-*.tar.gz -p $(LINT_COLLECTIONS_PATH) --force
+		ansible-galaxy collection install $(LINT_HOME)/ibm-mas_devops-*.tar.gz $(LINT_DEPS)/*.tar.gz -p $(LINT_COLLECTIONS_PATH) --force --no-deps
+
+# Refresh the vendored dependency tarballs under lint-deps/ from
+# galaxy.ansible.com (galaxy must be up for this). The version ranges are
+# read directly from ibm/mas_devops/galaxy.yml and resolved to the newest
+# satisfying versions, so the ranges are never duplicated here. Review the
+# version changes in the resulting tarball filenames before committing:
+# lint runs against exactly what is vendored, not the ranges.
+# To refresh from a trusted container image instead (no galaxy access
+# needed), see scripts/update-lint-deps-from-image.sh.
+lint-deps-update:
+	mkdir -p $(LINT_HOME)
+	python3 -c "import yaml; d = yaml.safe_load(open('ibm/mas_devops/galaxy.yml'))['dependencies']; print(yaml.dump({'collections': [{'name': k, 'version': v} for k, v in d.items()]}))" > $(LINT_HOME)/lint-deps-requirements.yml
+	rm -f $(LINT_DEPS)/*.tar.gz $(LINT_DEPS)/MANIFEST.json
+	ansible-galaxy collection download -r $(LINT_HOME)/lint-deps-requirements.yml -p $(LINT_DEPS)
+	rm -f $(LINT_DEPS)/MANIFEST.json
 
 lint-ansible: lint-collection-deps
 	ANSIBLE_HOME=$(CURDIR)/$(LINT_HOME)/home XDG_CACHE_HOME=$(CURDIR)/$(LINT_HOME)/cache \

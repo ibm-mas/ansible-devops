@@ -19,6 +19,7 @@ This role is used to install a specified application in Maximo Application Suite
 | [`mas_app_bindings_jdbc`](#mas_app_bindings_jdbc) | No | `system` |
 | [`mas_app_plan`](#mas_app_plan) | No | Application-specific |
 | [`mas_pod_templates_dir`](#mas_pod_templates_dir) | No | None |
+| [`mas_use_service_mesh`](#mas_use_service_mesh) | No | `false` |
 | [`mas_app_settings_visualinspection_storage_class`](#mas_app_settings_visualinspection_storage_class) | No | Auto-detected (RWX) |
 | [`mas_app_settings_visualinspection_storage_size`](#mas_app_settings_visualinspection_storage_size) | No | `100Gi` |
 | [`mas_app_settings_iot_deployment_size`](#mas_app_settings_iot_deployment_size) | No | `small` |
@@ -176,6 +177,18 @@ Local directory path containing pod template customization files for the applica
 - Default: None
 
 `mas_app_id` determines which pod template files are expected — see the [IoT](#iot-configuration) and [Manage](#manage-configuration) sections below for the file names each application looks for. The files are applied to the application's Custom Resource, affecting how application pods are scheduled and configured; invalid templates can cause pod scheduling failures. For full documentation, see [Customizing Pod Templates](https://www.ibm.com/docs/en/mas-cd/continuous-delivery?topic=configuring-customizing-workloads) in the product documentation.
+
+#### mas_use_service_mesh
+
+Prepares the application namespace for use with [Red Hat OpenShift Service Mesh](https://docs.redhat.com/en/documentation/red_hat_openshift_service_mesh).
+
+- **Optional**
+- Environment Variable: `MAS_USE_SERVICE_MESH`
+- Default: `false`
+
+When `true`, the application namespace (`mas-{mas_instance_id}-{mas_app_id}`) is labelled `istio-injection=enabled` so the application pods get an Istio sidecar, and an `allow-all-egress` NetworkPolicy is applied to the namespace so that the sidecars can reach `istiod` to obtain their certificates. When `false` the namespace is labelled `istio-injection=disabled`.
+
+Use the same value that was used when installing MAS core with the `suite_install` role. Service Mesh itself must already be installed (see the `servicemesh` role), and after the application is installed the `servicemesh_domain_config` role is used to route external traffic to it.
 
 ### Visual Inspection Configuration
 
