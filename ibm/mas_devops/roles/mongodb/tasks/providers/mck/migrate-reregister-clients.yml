@@ -1,0 +1,103 @@
+---
+# Re-register the OAuth clients, bindings and workspaces of a MAS instance after its data has been restored
+# -----------------------------------------------------------------------------
+# The restore does not include the OauthClient, OauthToken, bindings and workspaces collections of
+# the mas_<id>_core database.  Without the OauthClient collection MAS logins fail (CWOAU0023E /
+# CWOAU0061E: the OAuth service provider could not find the client), the components register them
+# again when they start or reconcile:
+#   - the core clients are registered by the <id>-oidcclientreg job of the CoreIDP, deleting the
+#     completed job makes the CoreIDP operator create it again
+#   - the workspaces by the core <id>-entitymgr-ws
+#   - the application clients and bindings by the entity managers and operator of each application
+# Input: migrate_restart_instance_id
+- name: "mck : clients : Check for the MAS core namespace of MAS instance {{ migrate_restart_instance_id }}"
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Namespace
+    name: "mas-{{ migrate_restart_instance_id }}-core"
+  register: migrate_reregister_namespace
+
+- name: "mck : clients : Register the clients of MAS instance {{ migrate_restart_instance_id }} again"
+  when: migrate_reregister_namespace.resources | length > 0
+  block:
+    - name: "mck : clients : Remove the completed oidcclientreg job of MAS instance {{ migrate_restart_instance_id }}"
+      kubernetes.core.k8s:
+        state: absent
+        api_version: batch/v1
+        kind: Job
+        name: "{{ migrate_restart_instance_id }}-oidcclientreg"
+        namespace: "mas-{{ migrate_restart_instance_id }}-core"
+        # The CoreIDP operator only creates the job when there is no oidcclientreg pod, so the pods
+        # of the job must be deleted with it (the API orphans them by default for jobs)
+        delete_options:
+          propagationPolicy: Background
+        wait: true
+        wait_timeout: 120
+
+    - name: "mck : clients : Wait for the CoreIDP operator to register the OAuth clients of MAS instance {{ migrate_restart_instance_id }}"
+      kubernetes.core.k8s_info:
+        api_version: batch/v1
+        kind: Job
+        name: "{{ migrate_restart_instance_id }}-oidcclientreg"
+        namespace: "mas-{{ migrate_restart_instance_id }}-core"
+      register: migrate_oidcclientreg
+      retries: 30
+      delay: 10
+      until:
+        - migrate_oidcclientreg.resources | length > 0
+        - migrate_oidcclientreg.resources[0].status.succeeded | default(0) | int > 0
+
+    - name: "mck : clients : Lookup the entity managers of MAS instance {{ migrate_restart_instance_id }}"
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        label_selectors:
+          - "mas.ibm.com/instanceId={{ migrate_restart_instance_id }}"
+      register: migrate_entitymgrs
+
+    # The core entity managers other than the workspaces one do not register anything, all of the
+    # application ones are restarted together with the operator of the application
+    - name: "mck : clients : Find the components to restart"
+      set_fact:
+        migrate_reregister_targets: >-
+          {%- set out = namespace(targets=[]) -%}
+          {%- for d in migrate_entitymgrs.resources -%}
+          {%- if 'entitymgr' in d.metadata.name -%}
+          {%- if d.metadata.namespace != 'mas-' ~ migrate_restart_instance_id ~ '-core' or d.metadata.name == migrate_restart_instance_id ~ '-entitymgr-ws' -%}
+          {%- set out.targets = out.targets + [{'name': d.metadata.name, 'namespace': d.metadata.namespace}] -%}
+          {%- if d.metadata.labels['mas.ibm.com/applicationId'] is defined -%}
+          {%- set out.targets = out.targets + [{'name': 'ibm-mas-' ~ d.metadata.labels['mas.ibm.com/applicationId'] ~ '-operator', 'namespace': d.metadata.namespace}] -%}
+          {%- endif -%}
+          {%- endif -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out.targets | unique | list }}
+
+    - name: "mck : clients : Lookup the components to restart of MAS instance {{ migrate_restart_instance_id }}"
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ item.name }}"
+        namespace: "{{ item.namespace }}"
+      register: migrate_reregister_lookup
+      loop: "{{ migrate_reregister_targets }}"
+      loop_control:
+        label: "{{ item.namespace }}/{{ item.name }}"
+
+    - name: "mck : clients : Restart the components of MAS instance {{ migrate_restart_instance_id }}"
+      when: item.resources | length > 0
+      kubernetes.core.k8s:
+        state: patched
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ item.resources[0].metadata.name }}"
+        namespace: "{{ item.resources[0].metadata.namespace }}"
+        definition:
+          spec:
+            template:
+              metadata:
+                annotations:
+                  kubectl.kubernetes.io/restartedAt: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+      loop: "{{ migrate_reregister_lookup.results }}"
+      loop_control:
+        label: "{{ item.item.namespace }}/{{ item.item.name }}"

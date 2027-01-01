@@ -1,0 +1,62 @@
+---
+# Run the mongodb role in a separate ansible-playbook process
+# -----------------------------------------------------------------------------
+# Facts set with set_fact by the community tasks (mongodb_admin_password, mongo_replicas,
+# mongo_hosts, ...) take precedence over the task vars used by the MCK install, and would
+# leak into it (e.g. the MAS MongoCfg would be generated with the community admin password
+# and hosts).  Running the community steps in their own process keeps them completely
+# isolated from this one.
+#
+# Inputs:
+#   isolated_description: text used in the logs and failure message
+#   isolated_vars: dict of extra vars for the role
+- name: "mck : isolated : {{ isolated_description }}"
+  block:
+    - name: "mck : isolated : Check ansible-playbook is available"
+      ansible.builtin.command: which ansible-playbook
+      changed_when: false
+
+    - name: "mck : isolated : Create temporary directory"
+      ansible.builtin.tempfile:
+        state: directory
+        suffix: mongodb-isolated
+      register: isolated_tmp
+
+    - name: "mck : isolated : Write playbook and vars"
+      ansible.builtin.copy:
+        dest: "{{ isolated_tmp.path }}/{{ item.name }}"
+        content: "{{ item.content }}"
+        mode: "0600"
+      loop:
+        - name: play.yml
+          content: |
+            ---
+            - hosts: localhost
+              roles:
+                - role: ibm.mas_devops.mongodb
+        - name: vars.json
+          content: "{{ isolated_vars | to_nice_json }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: "mck : isolated : {{ isolated_description }}"
+      ansible.builtin.command: "ansible-playbook {{ isolated_tmp.path }}/play.yml -e @{{ isolated_tmp.path }}/vars.json"
+      register: isolated_result
+      failed_when: false
+      changed_when: true
+
+    - name: "mck : isolated : Output ({{ isolated_description }})"
+      ansible.builtin.debug:
+        msg: "{{ isolated_result.stdout_lines[-40:] + isolated_result.stderr_lines[-20:] }}"
+
+    - name: "mck : isolated : Fail if the run failed"
+      ansible.builtin.assert:
+        that: isolated_result.rc == 0
+        fail_msg: "Failed: {{ isolated_description }} (see the output above)"
+
+  always:
+    - name: "mck : isolated : Remove temporary directory"
+      when: isolated_tmp.path is defined
+      ansible.builtin.file:
+        path: "{{ isolated_tmp.path }}"
+        state: absent

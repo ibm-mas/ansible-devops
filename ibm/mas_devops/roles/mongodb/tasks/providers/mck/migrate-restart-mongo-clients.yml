@@ -1,0 +1,36 @@
+---
+# Restart the MAS components of an instance that keep a connection to MongoDb
+# -----------------------------------------------------------------------------
+# Components read the MongoDb hosts, CA and credentials (the mas-mongo-config ConfigMap and
+# mas-mongo-credentials Secret generated from the MongoCfg) when they start and keep the
+# connection, so after the migration they still try to reach the removed community instance
+# (e.g. the adoption usage API and the catalog components, which also recreate the catalog
+# database that is not part of the restore).  Restart every deployment of the MAS core
+# namespace that uses them, the deployments are rolled so they stay available.
+# Input: migrate_restart_instance_id
+- name: "mck : clients : Lookup the deployments of MAS instance {{ migrate_restart_instance_id }}"
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    namespace: "mas-{{ migrate_restart_instance_id }}-core"
+  register: migrate_restart_deployments
+
+- name: "mck : clients : Restart the deployments using MongoDb of MAS instance {{ migrate_restart_instance_id }}"
+  when: >-
+    'mas-mongo-config' in (item.spec.template | to_json) or
+    'mas-mongo-credentials' in (item.spec.template | to_json)
+  kubernetes.core.k8s:
+    state: patched
+    api_version: apps/v1
+    kind: Deployment
+    name: "{{ item.metadata.name }}"
+    namespace: "{{ item.metadata.namespace }}"
+    definition:
+      spec:
+        template:
+          metadata:
+            annotations:
+              kubectl.kubernetes.io/restartedAt: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+  loop: "{{ migrate_restart_deployments.resources }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"

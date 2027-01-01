@@ -31,8 +31,32 @@
       Saturday: "mck"
       Sunday: "community"
 
-# 3. Run the install / uninstall for specified provider
+# 3. Migrate an existing MongoDb Community instance to MCK
+# -----------------------------------------------------------------------------
+# Both providers use the same MongoDBCommunity CRD, so if an install is requested
+# and MongoDb Community is already in use it is automatically migrated to MCK
+- name: "Migrate existing MongoDb Community instance to MCK"
+  include_tasks: tasks/providers/mck/migrate-from-community.yml
+  when:
+    - mongodb_action == "install"
+    - mongodb_provider in ["community", "mck"]
+    - not (mongodb_skip_migration | default(false) | bool)
+
+# 4. Run the install / uninstall for specified provider
 # -----------------------------------------------------------------------------
 - include_tasks: "tasks/providers/{{ mongodb_provider }}/{{ mongodb_action }}.yml"
   when:
     - mongodb_action != "none"
+    - not (mongodb_migrated_to_mck | default(false) | bool)
+
+# 5. Update the MongoCfg of the MAS instance if it is still using MongoDb Community
+# -----------------------------------------------------------------------------
+# Multiple MAS instances can share one MongoDb.  The first install migrates it to
+# MCK and updates the MongoCfg of that instance, each other instance is updated
+# when the role is run with its mas_instance_id
+- name: "Update the MongoCfg of the MAS instance if it is still using MongoDb Community"
+  include_tasks: tasks/providers/mck/update-mongocfg.yml
+  when:
+    - mongodb_action == "install"
+    - mongodb_provider == "mck"
+    - not (mongodb_migrated_to_mck | default(false) | bool)

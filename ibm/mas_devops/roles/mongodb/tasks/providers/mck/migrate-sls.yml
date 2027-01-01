@@ -1,0 +1,48 @@
+---
+# Update the MongoDb connection of SLS if it is still using the MongoDb Community instance
+# -----------------------------------------------------------------------------
+# SLS stores its MongoDb hosts and CA in the LicenseService and its credentials in the
+# secret named by spec.mongo.secretName.  MCK has new hosts, CA and admin password, so an
+# SLS that was using MongoDb Community stops working after the migration unless these are
+# updated.  Only LicenseServices still using mas-mongo-ce-svc.<mongodb_namespace> are changed.
+- name: "mck : sls : Check if the LicenseService CRD exists"
+  ibm.mas_devops.crd_exists:
+    crdName: licenseservices.sls.ibm.com
+  register: sls_crd_check
+
+- name: "mck : sls : Update SLS to use MCK"
+  when: sls_crd_check.exists | bool
+  block:
+    - name: "mck : sls : Lookup the LicenseServices"
+      kubernetes.core.k8s_info:
+        api_version: sls.ibm.com/v1
+        kind: LicenseService
+      register: sls_licenseservices
+
+    - name: "mck : sls : Lookup the MCK admin password"
+      when: sls_licenseservices.resources | length > 0
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: mas-mongo-mck-admin-admin
+        namespace: "{{ mongodb_namespace }}"
+      register: sls_mck_admin_secret
+      no_log: true
+
+    - name: "mck : sls : Lookup the MCK CA"
+      when: sls_licenseservices.resources | length > 0
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: mas-mongo-mck-cert-map
+        namespace: "{{ mongodb_namespace }}"
+      register: sls_mck_ca
+
+    - name: "mck : sls : Update the MongoDb credentials and connection of each LicenseService using MongoDb Community"
+      when:
+        - sls_licenseservices.resources | length > 0
+        - (item.spec.mongo | default({})).nodes | default([]) | map(attribute='host') | select('search', 'mas-mongo-ce-svc.' ~ mongodb_namespace ~ '.svc') | list | length > 0
+      include_tasks: tasks/providers/mck/migrate-sls-instance.yml
+      loop: "{{ sls_licenseservices.resources }}"
+      loop_control:
+        label: "{{ item.metadata.namespace }}/{{ item.metadata.name }}"

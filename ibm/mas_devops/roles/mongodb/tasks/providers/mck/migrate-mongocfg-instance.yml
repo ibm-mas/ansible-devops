@@ -1,0 +1,27 @@
+---
+# Update the MongoCfg of one MAS instance after the migration to MCK
+# -----------------------------------------------------------------------------
+# Input: migrate_mongocfg_instance_id
+# A failure is recorded in migrate_mongocfg_failed so the other instances are still updated
+- name: "mck : migrate : Update the MongoCfg of MAS instance {{ migrate_mongocfg_instance_id }}"
+  block:
+    # The MCK install already generated the MongoCfg of the instance the migration was started with
+    - name: "mck : migrate : Generate the MongoCfg of MAS instance {{ migrate_mongocfg_instance_id }}"
+      when: migrate_mongocfg_instance_id != migrate_primary_instance_id
+      include_tasks: tasks/providers/mck/render-mongocfg.yml
+      vars:
+        mas_instance_id: "{{ migrate_mongocfg_instance_id }}"
+        mongodb_admin_password: "{{ migrate_mck_admin_secret.resources[0].data.password | b64decode }}"
+        mongodb_ca_pem: "{{ migrate_mck_ca.resources[0].data['ca.crt'] }}"
+        mongocfg_file: "{{ mas_config_dir }}/mongo-{{ mongodb_namespace }}-{{ migrate_mongocfg_instance_id }}.yml"
+
+    - name: "mck : migrate : Apply the MongoCfg of MAS instance {{ migrate_mongocfg_instance_id }}"
+      include_tasks: tasks/providers/mck/apply-mongocfg.yml
+      vars:
+        mongocfg_instance_id: "{{ migrate_mongocfg_instance_id }}"
+        mongocfg_file: "{{ mas_config_dir }}/mongo-{{ mongodb_namespace }}{{ '' if migrate_mongocfg_instance_id == migrate_primary_instance_id else '-' ~ migrate_mongocfg_instance_id }}.yml"
+
+  rescue:
+    - name: "mck : migrate : Record the failure"
+      set_fact:
+        migrate_mongocfg_failed: "{{ migrate_mongocfg_failed | default([]) + [migrate_mongocfg_instance_id] }}"

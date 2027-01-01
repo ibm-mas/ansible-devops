@@ -271,6 +271,25 @@ Valid values by provider:
 
 Use `install` for initial deployment or updates, `uninstall` to remove the instance, `backup`/`restore` for backup operations (see [Backup and Restore Operations](#backup-and-restore-operations)), `docdb_secret_rotate` to rotate DocumentDB credentials (aws only), and `create-mongo-service-credentials` to generate service credentials (ibm only).
 
+!!! note
+    When `install` is run with the `community` or `mck` provider and an existing MongoDB Community instance (`mas-mongo-ce`) is found in `mongodb_namespace`, it is automatically migrated to MCK (`mas-mongo-mck`). `MAS_BACKUP_DIR`, `MAS_INSTANCE_ID` and `MAS_CONFIG_DIR` must be set (the migration fails before any change is made if not). MCK is installed with a new CA, certificate and admin password, nothing is reused from the community instance.
+
+    The migration:
+
+    1. Discovers every MAS instance using the MongoDB (from the `mas_<instance id>_core` databases). All of them are migrated in one run, because uninstalling community deletes the namespace and every database in it. The migration fails before any change is made if there are databases that no instance backup includes (e.g. `*_monitor` databases) unless `MONGODB_MIGRATION_IGNORE_UNBACKED_DATABASES=true`.
+    2. Upgrades the community instance if its major.minor version differs from the MCK version being installed. This requires the matching upgrade flag (e.g. `MONGODB_V8_UPGRADE=true`) and fails before any change is made if the flag is not set or the upgrade is not possible in a single step.
+    3. Backs up each MAS instance, checks that the backups exist, then uninstalls community and installs MCK.
+    4. Restores each MAS instance into MCK.
+    5. Regenerates the MongoCfg of each MAS instance (into `MAS_CONFIG_DIR`) and applies it to MAS, waiting for it to be `Ready`. If the MAS core namespace of an instance is not found its MongoCfg is only generated and must be applied manually.
+    6. Updates SLS if it is using the same MongoDB: the hosts and CA of the `LicenseService` and the credentials secret (`ibm-sls-mongo-credentials`) are changed to MCK, and the SLS API is restarted so it uses them.
+    7. Waits for the last reconciliation of each MongoCfg to succeed, then restarts the deployments of each MAS core namespace that use MongoDB (those referencing the `mas-mongo-config` ConfigMap or `mas-mongo-credentials` Secret, e.g. the catalog, adoption usage API, coreidp, mobile API and workspace and usersync coordinators). They keep the connection they opened when they started, so they would otherwise keep trying to reach the removed community instance. The `mas_<id>_catalog` database is not part of the restore, the catalog components recreate it when they start.
+    8. Registers the OAuth clients, bindings and workspaces of each MAS instance again. The `OauthClient`, `OauthToken`, `bindings` and `workspaces` collections of `mas_<id>_core` are not part of the restore, and without the OAuth clients MAS logins fail with `CWOAU0061E` / `CWOAU0023E` (the OAuth service provider could not find the client). The `<id>-oidcclientreg` job is deleted so that the CoreIDP operator runs it again, then the core `<id>-entitymgr-ws` and the entity managers and operator of each MAS application (e.g. Manage) are restarted so they register their clients, bindings and workspaces again.
+
+
+    The community upgrade and backup steps run in a separate `ansible-playbook` process so that nothing they set (e.g. the community admin password and hosts) can leak into the MCK install.
+
+    When a later `install` is run with the `mck` provider for a MAS instance whose MongoCfg still points at MongoDB Community, its MongoCfg is updated.
+
 !!! warning
     Destructive actions like `uninstall` and `destroy-data` permanently delete data and cannot be undone. Always back up data before performing destructive operations.
 

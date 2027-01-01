@@ -1,0 +1,67 @@
+---
+# Update one LicenseService (item) that is using MongoDb Community to use MCK
+# -----------------------------------------------------------------------------
+# Input: item, a LicenseService
+# Requires sls_mck_admin_secret, sls_mck_ca and mongo_hosts (set by the MCK install)
+- name: "mck : sls : Assert the MCK details are available"
+  assert:
+    that:
+      - sls_mck_admin_secret.resources | length > 0
+      - sls_mck_ca.resources | length > 0
+      - mongo_hosts is defined and 'mas-mongo-mck-svc' in mongo_hosts
+    fail_msg: "Unable to update SLS {{ item.metadata.namespace }}/{{ item.metadata.name }}, the MCK admin password, CA or hosts were not found"
+
+- name: "mck : sls : Update the SLS MongoDb credentials {{ item.metadata.namespace }}/{{ item.spec.mongo.secretName }}"
+  no_log: true
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ item.spec.mongo.secretName }}"
+        namespace: "{{ item.metadata.namespace }}"
+      data:
+        username: "{{ 'admin' | b64encode }}"
+        password: "{{ sls_mck_admin_secret.resources[0].data.password }}"
+
+- name: "mck : sls : Update the SLS MongoDb hosts and CA {{ item.metadata.namespace }}/{{ item.metadata.name }}"
+  kubernetes.core.k8s:
+    state: present
+    merge_type: merge
+    definition:
+      apiVersion: sls.ibm.com/v1
+      kind: LicenseService
+      metadata:
+        name: "{{ item.metadata.name }}"
+        namespace: "{{ item.metadata.namespace }}"
+      spec:
+        mongo:
+          nodes: "{{ mongo_hosts | from_yaml }}"
+          certificates:
+            - alias: ca
+              crt: "{{ sls_mck_ca.resources[0].data['ca.crt'] }}"
+
+# The SLS API reads the MongoDb connection when it starts, restart it to use the new one
+- name: "mck : sls : Lookup the SLS API deployment {{ item.metadata.namespace }}/{{ item.metadata.name }}-api-licensing"
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: Deployment
+    name: "{{ item.metadata.name }}-api-licensing"
+    namespace: "{{ item.metadata.namespace }}"
+  register: sls_api_deployment
+
+- name: "mck : sls : Restart the SLS API {{ item.metadata.namespace }}/{{ item.metadata.name }}-api-licensing"
+  when: sls_api_deployment.resources | length > 0
+  kubernetes.core.k8s:
+    state: patched
+    api_version: apps/v1
+    kind: Deployment
+    name: "{{ item.metadata.name }}-api-licensing"
+    namespace: "{{ item.metadata.namespace }}"
+    definition:
+      spec:
+        template:
+          metadata:
+            annotations:
+              kubectl.kubernetes.io/restartedAt: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"

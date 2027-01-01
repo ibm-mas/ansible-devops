@@ -1,0 +1,374 @@
+---
+# Migrate an existing MongoDb Community (mas-mongo-ce) instance to MCK (mas-mongo-mck)
+# -----------------------------------------------------------------------------
+# Both providers use the MongoDBCommunity CRD, but the resources they create are
+# named differently (mas-mongo-ce vs mas-mongo-mck) so an in-place switch is not
+# possible.  A MongoDb can be shared by many MAS instances, so all of them are
+# migrated in a single run using the existing backup and restore tasks:
+#   discover the MAS instances -> (upgrade community) -> backup every MAS instance
+#   -> uninstall community -> install MCK -> restore every MAS instance
+#   -> update the MongoCfg of every MAS instance
+#
+# The community steps are run in a separate ansible-playbook process, so the facts
+# they set can not leak into (and override the values used by) the MCK install.
+#
+# Sets mongodb_migrated_to_mck=true when the migration has been performed
+
+# 1. Check for an existing MongoDb Community instance
+# -----------------------------------------------------------------------------
+- name: "mck : migrate : Check if the MongoDBCommunity CRD exists"
+  ibm.mas_devops.crd_exists:
+    crdName: mongodbcommunity.mongodbcommunity.mongodb.com
+  register: mongodb_crd_check
+
+- name: "mck : migrate : Check for existing MongoDb Community instance"
+  when: mongodb_crd_check.exists | bool
+  kubernetes.core.k8s_info:
+    api_version: mongodbcommunity.mongodb.com/v1
+    kind: MongoDBCommunity
+    name: mas-mongo-ce
+    namespace: "{{ mongodb_namespace }}"
+  register: existing_community_mongodb
+
+- name: "mck : migrate : Set migration flag"
+  set_fact:
+    mongodb_migrated_to_mck: false
+    community_to_mck_migration_required: "{{ ((existing_community_mongodb.resources | default([])) | length > 0) | bool }}"
+
+- name: "mck : migrate : Nothing to migrate"
+  when: not community_to_mck_migration_required
+  debug:
+    msg: "No MongoDb Community instance (mas-mongo-ce) found in namespace {{ mongodb_namespace }}, no migration to MCK required"
+
+# If the migration has already been done (by another MAS instance sharing this MongoDb)
+# MCK is in use and community must not be installed over the top of it
+- name: "mck : migrate : Check for existing MongoDb MCK instance"
+  when:
+    - not community_to_mck_migration_required
+    - mongodb_provider == "community"
+    - mongodb_crd_check.exists | bool
+  kubernetes.core.k8s_info:
+    api_version: mongodbcommunity.mongodb.com/v1
+    kind: MongoDBCommunity
+    name: mas-mongo-mck
+    namespace: "{{ mongodb_namespace }}"
+  register: existing_mck_mongodb
+
+- name: "mck : migrate : Use the MCK provider as MongoDb has already been migrated to MCK"
+  when:
+    - existing_mck_mongodb.resources is defined
+    - existing_mck_mongodb.resources | length > 0
+  set_fact:
+    mongodb_provider: mck
+
+# 2. Migrate
+# -----------------------------------------------------------------------------
+- name: "mck : migrate : Migrate MongoDb Community to MCK"
+  when: community_to_mck_migration_required
+  block:
+    # 2.0 Check everything the migration needs is set before anything is changed.
+    # MCK is installed with a new CA, server certificate and admin password, so the
+    # MongoCfg for MAS is regenerated into mas_config_dir, without it MAS would be
+    # left pointing at the removed community instance
+    - name: "mck : migrate : Assert required properties are set"
+      assert:
+        that:
+          - mas_instance_id is defined and mas_instance_id != ""
+          - mas_config_dir is defined and mas_config_dir != ""
+          - mas_backup_dir is defined and mas_backup_dir != ""
+        fail_msg:
+          - "MAS_INSTANCE_ID, MAS_CONFIG_DIR and MAS_BACKUP_DIR must all be set to migrate MongoDb Community to MCK"
+
+    # mas_instance_id is overridden while each instance is processed, keep the original
+    - name: "mck : migrate : Remember the MAS instance id the migration was started with"
+      set_fact:
+        migrate_primary_instance_id: "{{ mas_instance_id }}"
+
+    # 2.1 Discover every MAS instance using this MongoDb.  Uninstalling community
+    # deletes the namespace and all the data in it, so every instance must be backed up
+    - name: "mck : migrate : Retrieve MongoDb Community info"
+      ibm.mas_devops.get_mongoce_info:
+        mongodb_instance_name: mas-mongo-ce
+        mongodb_namespace: "{{ mongodb_namespace }}"
+      register: migrate_ce_info
+      no_log: true
+
+    - name: "mck : migrate : List the MongoDb Community databases"
+      no_log: true
+      ansible.builtin.shell: |
+        oc exec -n {{ mongodb_namespace }} {{ migrate_ce_info.mongoce_pod_name }} -c mongod -- bash -c 'mongosh --quiet --tls --tlsCAFile $(ls /var/lib/tls/ca/*.pem | head -1) --host {{ migrate_ce_info.mongodb_host }} -u {{ migrate_ce_info.mongodb_admin_user }} -p "{{ migrate_ce_info.mongodb_admin_password }}" --authenticationDatabase admin --eval "print(JSON.stringify(db.adminCommand({listDatabases:1}).databases.map(d=>d.name)))"'
+      register: migrate_db_list
+      changed_when: false
+      failed_when: false
+
+    - name: "mck : migrate : Assert the databases were listed"
+      assert:
+        that:
+          - migrate_db_list.rc == 0
+          - migrate_db_list.stdout | trim != ""
+        fail_msg: "Unable to list the databases of the MongoDb Community instance, nothing has been changed"
+
+    - name: "mck : migrate : Set MAS instances and databases"
+      set_fact:
+        migrate_db_names: "{{ (migrate_db_list.stdout | trim).splitlines() | last | from_json }}"
+
+    # Every MAS instance has a mas_<instance id>_core database
+    - name: "mck : migrate : Set the MAS instance ids"
+      set_fact:
+        migrate_instance_ids: "{{ migrate_db_names | select('match', '^mas_[a-z0-9-]+_core$') | map('regex_replace', '^mas_', '') | map('regex_replace', '_core$', '') | unique | sort | list }}"
+
+    # Databases that none of the instance backups will include (the backup does not
+    # include monitor databases for example), they would be lost
+    - name: "mck : migrate : Find databases that will not be backed up"
+      set_fact:
+        migrate_unbacked_databases: >-
+          {%- set ns = namespace(out=[]) -%}
+          {%- for db in migrate_db_names if db not in ['admin', 'config', 'local'] -%}
+          {%- set c = namespace(covered=false) -%}
+          {%- for id in migrate_instance_ids -%}
+          {%- if db is match('^(mas|iot|sls|ibm-sls)(_|-)(' ~ id ~ '|sls)_(?!.*monitor$)') -%}{%- set c.covered = true -%}{%- endif -%}
+          {%- endfor -%}
+          {%- if not c.covered -%}{%- set ns.out = ns.out + [db] -%}{%- endif -%}
+          {%- endfor -%}
+          {{ ns.out }}
+
+    - name: "mck : migrate : Debug MAS instances"
+      debug:
+        msg:
+          - "MAS instances using this MongoDb ........... {{ migrate_instance_ids }}"
+          - "Databases not covered by the backups ....... {{ migrate_unbacked_databases }}"
+
+    - name: "mck : migrate : Assert no database would be lost"
+      assert:
+        that: (migrate_unbacked_databases | length == 0) or (mongodb_migration_ignore_unbacked_databases | bool)
+        fail_msg:
+          - "These databases are not part of any MAS instance backup and would be lost: {{ migrate_unbacked_databases }}"
+          - "Set MONGODB_MIGRATION_IGNORE_UNBACKED_DATABASES=true to confirm they can be lost and continue"
+
+    # 2.2 Determine the MongoDb version that MCK will be installed with, the
+    # restore only works if it has the same major.minor version as the community
+    # instance, check this before anything is removed
+    - name: "mck : migrate : Determine Version of Maximo Operator Catalog"
+      include_tasks: "{{ role_path }}/../../common_tasks/determine-ibmcatalog-tag.yml"
+
+    - name: "mck : migrate : Load catalog metadata"
+      when:
+        - mongo_extras_version is not defined or mongo_extras_version == ""
+        - catalog_tag is defined and catalog_tag != ""
+      ibm.mas_devops.get_catalog_info:
+        mas_catalog_version: "{{ catalog_tag }}"
+      register: _migrate_mas_catalog
+
+    - name: "mck : migrate : Set target MCK mongo version"
+      set_fact:
+        migrate_target_mongo_version: "{{ mongo_extras_version if (mongo_extras_version is defined and mongo_extras_version != '') else _migrate_mas_catalog.mongo_extras_version_default }}"
+
+    - name: "mck : migrate : Set community upgrade facts"
+      set_fact:
+        migrate_community_version: "{{ existing_community_mongodb.resources[0].spec.version }}"
+        migrate_community_upgrade_required: "{{ existing_community_mongodb.resources[0].spec.version.split('.')[:2] != migrate_target_mongo_version.split('.')[:2] }}"
+        migrate_community_upgrade_flag: "mongodb_v{{ migrate_target_mongo_version.split('.')[0] }}_upgrade"
+
+    - name: "mck : migrate : Debug properties"
+      debug:
+        msg:
+          - "MongoDb namespace ......................... {{ mongodb_namespace }}"
+          - "MongoDb Community version ................. {{ migrate_community_version }}"
+          - "MongoDb MCK version ....................... {{ migrate_target_mongo_version }}"
+          - "Community upgrade required ................ {{ migrate_community_upgrade_required }}"
+
+    # 2.3 The restore requires the same major.minor version as the backup, so if the
+    # community instance is on a different version upgrade it first.  The checks
+    # are done before anything is changed, and the upgrade must be confirmed by
+    # setting the same upgrade flag the community provider requires (e.g. MONGODB_V8_UPGRADE)
+    - name: "mck : migrate : Upgrade MongoDb Community to the MCK version"
+      when: migrate_community_upgrade_required | bool
+      block:
+        - name: "mck : migrate : Assert the upgrade is supported in a single step"
+          assert:
+            that:
+              - mongo_compatible_target_version[migrate_community_version] is defined
+              - migrate_target_mongo_version in mongo_compatible_target_version[migrate_community_version]
+            fail_msg:
+              - "MongoDb Community {{ migrate_community_version }} can not be upgraded directly to {{ migrate_target_mongo_version }}"
+              - "Upgrade the MongoDb Community instance in smaller steps first, then run the migration again"
+
+        - name: "mck : migrate : Assert the upgrade has been confirmed"
+          assert:
+            that: vars[migrate_community_upgrade_flag] | default(false) | bool
+            fail_msg:
+              - "MongoDb Community {{ migrate_community_version }} must be upgraded to {{ migrate_target_mongo_version }} before it can be migrated to MCK"
+              - "Set '{{ migrate_community_upgrade_flag }}': true (environment variable {{ migrate_community_upgrade_flag | upper }}) to confirm the upgrade"
+
+        - name: "mck : migrate : Upgrade MongoDb Community"
+          include_tasks: tasks/providers/mck/run-isolated.yml
+          vars:
+            isolated_description: "Upgrade MongoDb Community {{ migrate_community_version }} to {{ migrate_target_mongo_version }}"
+            isolated_vars:
+              mongodb_action: install
+              mongodb_provider: community
+              mongodb_namespace: "{{ mongodb_namespace }}"
+              mongodb_skip_migration: true
+              mongo_extras_version: "{{ migrate_target_mongo_version }}"
+              mongodb_v5_upgrade: "{{ mongodb_v5_upgrade | bool }}"
+              mongodb_v6_upgrade: "{{ mongodb_v6_upgrade | bool }}"
+              mongodb_v7_upgrade: "{{ mongodb_v7_upgrade | bool }}"
+              mongodb_v8_upgrade: "{{ mongodb_v8_upgrade | bool }}"
+              mas_instance_id: ""
+              mas_config_dir: ""
+
+    # 2.4 Backup every MAS instance (each one has its own backup version, so the
+    # backups do not overwrite each other), then check the backups exist before
+    # anything is removed
+    - name: "mck : migrate : Set the backup version"
+      set_fact:
+        migrate_backup_version: "{{ mongodb_backup_version if (mongodb_backup_version is defined and mongodb_backup_version not in ['', 'None']) else lookup('pipe', 'date +%Y%m%d-%H%M%S') }}"
+
+    - name: "mck : migrate : Backup MongoDb Community"
+      include_tasks: tasks/providers/mck/run-isolated.yml
+      vars:
+        isolated_description: "Backup MongoDb Community for MAS instance {{ item }}"
+        isolated_vars:
+          mongodb_action: backup
+          mongodb_provider: community
+          mongodb_namespace: "{{ mongodb_namespace }}"
+          mongodb_instance_name: mas-mongo-ce
+          mongodb_skip_migration: true
+          mas_instance_id: "{{ item }}"
+          mas_backup_dir: "{{ mas_backup_dir }}"
+          mongodb_backup_version: "{{ migrate_backup_version }}-{{ item }}"
+      loop: "{{ migrate_instance_ids }}"
+
+    - name: "mck : migrate : Check the backup of each MAS instance"
+      ansible.builtin.stat:
+        path: "{{ mas_backup_dir }}/backup-{{ migrate_backup_version }}-{{ item }}-mongoce/data/mongodump-{{ migrate_backup_version }}-{{ item }}.tar.gz"
+      register: migrate_backup_check
+      loop: "{{ migrate_instance_ids }}"
+
+    - name: "mck : migrate : Assert the backups exist"
+      assert:
+        that: item.stat.exists and item.stat.size > 0
+        fail_msg: "The backup of MAS instance {{ item.item }} was not found, nothing has been removed"
+      loop: "{{ migrate_backup_check.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # 2.5 Remove the community instance
+    - name: "mck : migrate : Uninstall MongoDb Community"
+      include_tasks: tasks/providers/community/uninstall.yml
+      vars:
+        mongodb_provider: community
+
+    # 2.6 Install MCK
+    - name: "mck : migrate : Install MongoDb MCK"
+      include_tasks: tasks/providers/mck/install.yml
+      vars:
+        mongodb_provider: mck
+
+    # 2.7 Restore the data of every MAS instance into MCK
+    - name: "mck : migrate : Restore database into MongoDb MCK"
+      include_tasks: tasks/providers/mck/restore-database.yml
+      vars:
+        mongodb_provider: mck
+        mongodb_instance_name: mas-mongo-mck
+        mas_instance_id: "{{ item }}"
+        mongodb_backup_version: "{{ migrate_backup_version }}-{{ item }}"
+      loop: "{{ migrate_instance_ids }}"
+
+    - name: "mck : migrate : Migration complete"
+      set_fact:
+        mongodb_migrated_to_mck: true
+
+    # 2.8 MCK has a new CA, server certificate, admin password and hosts, so update
+    # the MongoCfg of every MAS instance now that the MongoDb pods are up and the data
+    # has been restored.  The MCK install generated the MongoCfg of mas_instance_id,
+    # the others are generated here.
+    - name: "mck : migrate : Lookup the MCK admin password"
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: mas-mongo-mck-admin-admin
+        namespace: "{{ mongodb_namespace }}"
+      register: migrate_mck_admin_secret
+      no_log: true
+
+    - name: "mck : migrate : Lookup the MCK CA"
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ConfigMap
+        name: mas-mongo-mck-cert-map
+        namespace: "{{ mongodb_namespace }}"
+      register: migrate_mck_ca
+
+    - name: "mck : migrate : Assert the MCK details are available"
+      assert:
+        that:
+          - migrate_mck_admin_secret.resources | length > 0
+          - migrate_mck_ca.resources | length > 0
+          - mongo_hosts is defined and 'mas-mongo-mck-svc' in mongo_hosts
+        fail_msg: "Unable to generate the MongoCfg for the MAS instances, the MCK admin password, CA or hosts were not found"
+
+    - name: "mck : migrate : Update the MongoCfg of each MAS instance"
+      include_tasks: tasks/providers/mck/migrate-mongocfg-instance.yml
+      loop: "{{ migrate_instance_ids }}"
+      loop_control:
+        loop_var: migrate_mongocfg_instance_id
+
+    # SLS uses the same MongoDb, so its hosts, CA and credentials are updated as well
+    - name: "mck : migrate : Update SLS to use MCK"
+      include_tasks: tasks/providers/mck/migrate-sls.yml
+
+    # Ready can be True while the last reconciliation failed (e.g. while MAS and SLS are
+    # still reconnecting), so check the last reconciliation succeeded as well.  A MongoCfg
+    # that was not found was not applied (no MAS core namespace) and is skipped
+    - name: "mck : migrate : Wait for the last reconciliation of each MongoCfg to succeed"
+      kubernetes.core.k8s_info:
+        api_version: config.mas.ibm.com/v1
+        kind: MongoCfg
+        name: "{{ item }}-mongo-system"
+        namespace: "mas-{{ item }}-core"
+      register: migrate_mongocfg_verify
+      loop: "{{ migrate_instance_ids }}"
+      failed_when: false
+      retries: 60
+      delay: 15
+      until: >-
+        migrate_mongocfg_verify.resources | default([]) | length == 0 or
+        ((migrate_mongocfg_verify.resources[0].status.conditions | default([])) | selectattr('type', 'equalto', 'Ready') | selectattr('status', 'equalto', 'True') | list | length > 0
+         and (migrate_mongocfg_verify.resources[0].status.conditions | default([])) | selectattr('type', 'equalto', 'Successful') | selectattr('status', 'equalto', 'True') | list | length > 0
+         and (migrate_mongocfg_verify.resources[0].status.conditions | default([])) | selectattr('type', 'equalto', 'Failure') | selectattr('status', 'equalto', 'True') | list | length == 0)
+
+    - name: "mck : migrate : Assert every MongoCfg was verified"
+      assert:
+        that: >-
+          item.resources | default([]) | length == 0 or
+          ((item.resources[0].status.conditions | default([])) | selectattr('type', 'equalto', 'Successful') | selectattr('status', 'equalto', 'True') | list | length > 0
+           and (item.resources[0].status.conditions | default([])) | selectattr('type', 'equalto', 'Failure') | selectattr('status', 'equalto', 'True') | list | length == 0)
+        fail_msg: "The MongoCfg {{ item.item }}-mongo-system was applied but its last reconciliation has not succeeded, check the MongoCfg status and the mongocfg entity manager logs in mas-{{ item.item }}-core"
+      loop: "{{ migrate_mongocfg_verify.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    # The components using MongoDb keep the connection they opened when they started (to the
+    # removed community instance), restart them.  This also recreates the catalog database,
+    # it is not part of the restore
+    - name: "mck : migrate : Restart the MAS components using MongoDb of each MAS instance"
+      include_tasks: tasks/providers/mck/migrate-restart-mongo-clients.yml
+      loop: "{{ migrate_instance_ids }}"
+      loop_control:
+        loop_var: migrate_restart_instance_id
+
+    # The OauthClient, bindings and workspaces collections are not restored either, without
+    # them MAS logins fail, the components register them again
+    - name: "mck : migrate : Register the OAuth clients, bindings and workspaces of each MAS instance again"
+      include_tasks: tasks/providers/mck/migrate-reregister-clients.yml
+      loop: "{{ migrate_instance_ids }}"
+      loop_control:
+        loop_var: migrate_restart_instance_id
+
+    - name: "mck : migrate : Assert every MongoCfg was updated"
+      assert:
+        that: migrate_mongocfg_failed | default([]) | length == 0
+        fail_msg:
+          - "The data has been migrated to MCK, but the MongoCfg of these MAS instances could not be updated: {{ migrate_mongocfg_failed | default([]) }}"
+          - "Apply the generated MongoCfg files in {{ mas_config_dir }} to those instances"

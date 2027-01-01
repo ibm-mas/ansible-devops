@@ -1,0 +1,52 @@
+---
+# Update the MongoCfg of a MAS instance if it is still using the MongoDb Community instance
+# -----------------------------------------------------------------------------
+# Multiple MAS instances can share one MongoDb.  The migration to MCK happens once,
+# when the first instance is installed, and every other instance is then updated when
+# the role is run with its mas_instance_id.  The MCK install has already generated
+# mongo-<namespace>.yml in mas_config_dir for this instance.
+# SLS may also still be using MongoDb Community (it does not depend on mas_instance_id)
+- name: "mck : mongocfg : Update SLS to use MCK if it is still using MongoDb Community"
+  include_tasks: tasks/providers/mck/migrate-sls.yml
+
+- name: "mck : mongocfg : Skip if MAS instance id or config dir are not set"
+  when: mas_instance_id | default('') == '' or mas_config_dir | default('') == ''
+  debug:
+    msg: "MAS_INSTANCE_ID and MAS_CONFIG_DIR are not both set, not checking the MongoCfg of the MAS instance"
+
+- name: "mck : mongocfg : Check the MongoCfg of the MAS instance"
+  when:
+    - mas_instance_id | default('') != ''
+    - mas_config_dir | default('') != ''
+  block:
+    - name: "mck : mongocfg : Check for the MAS core namespace"
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Namespace
+        name: "mas-{{ mas_instance_id }}-core"
+      register: mongocfg_check_namespace
+
+    - name: "mck : mongocfg : Lookup the MongoCfg"
+      when: mongocfg_check_namespace.resources | length > 0
+      kubernetes.core.k8s_info:
+        api_version: config.mas.ibm.com/v1
+        kind: MongoCfg
+        name: "{{ mas_instance_id }}-mongo-system"
+        namespace: "mas-{{ mas_instance_id }}-core"
+      register: mongocfg_lookup
+
+    - name: "mck : mongocfg : Check if the MongoCfg is using MongoDb Community"
+      set_fact:
+        mongocfg_uses_community: >-
+          {{ (mongocfg_lookup.resources | default([])) | length > 0
+             and ((mongocfg_lookup.resources[0].spec.config.hosts | default([])) | map(attribute='host')
+                  | select('search', 'mas-mongo-ce-svc.' ~ mongodb_namespace ~ '.svc') | list | length > 0) }}
+
+    - name: "mck : mongocfg : Update the MongoCfg to use MCK"
+      when: mongocfg_uses_community | bool
+      include_tasks: tasks/providers/mck/apply-mongocfg.yml
+
+    - name: "mck : mongocfg : MongoCfg does not need updating"
+      when: not (mongocfg_uses_community | bool)
+      debug:
+        msg: "The MongoCfg {{ mas_instance_id }}-mongo-system is not using MongoDb Community, no update required"
